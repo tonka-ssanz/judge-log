@@ -77,6 +77,7 @@
 <section data-view="log" hidden>
   <form id="logForm" autocomplete="off">
     <input type="hidden" name="entryId">
+    <p class="status warn small" id="editNote" hidden></p>
     <label class="f">What was this search?</label>
     <div class="chips" data-chips="kind" data-options="Judging|Stewarding with Intent|Probationary Judging|Mentoring" data-default="Judging"></div>
     <div id="judgingOnly"></div>
@@ -138,7 +139,7 @@
     <textarea id="fReflOther" data-refl="other" data-voice></textarea>
 
     <div class="actions">
-      <button class="btn block" type="submit">Save</button>
+      <button class="btn block" type="submit" id="logSave">Save</button>
       <button class="btn ghost block" type="button" id="deleteEntry" hidden>Delete this entry</button>
     </div>
   </form>

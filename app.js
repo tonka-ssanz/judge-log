@@ -411,7 +411,19 @@ async function syncTab(fileId, tab, list, sheetProps) {
   let next = Math.max(last + 1, 2);
 
   const data = []; const done = [];
-  for (const e of list) {
+  const num = (v) => (v === '' || v == null ? '' : Number(v));
+  for (const e of list.filter((x) => x.editRow)) {
+    // A change to a search already in the sheet: find its row again (rows may have moved) and overwrite it.
+    const o = e.editOrig || {};
+    const fits = (r) => r && same(r[1], o.host) && same(r[4], o.level) && same(r[5], o.element);
+    let r = fits(rows[e.editRow - 1]) ? e.editRow : 0;
+    if (!r) { const i = rows.findIndex((x, j) => j > 0 && fits(x)); if (i > 0) r = i + 1; }
+    if (!r) { toast('One changed search could not be found in your Judging Record. It is still on this phone.', 6000); continue; }
+    data.push({ range: `'${tab}'!A${r}:H${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element), num(e.teams), num(e.passes)]] });
+    data.push({ range: `'${tab}'!J${r}:K${r}`, values: [[textCell(e.video), textCell(e.reflections)]] });
+    done.push([e, r]);
+  }
+  for (const e of list.filter((x) => !x.editRow)) {
     // Already written on an earlier sync whose reply was lost? Don't add it twice.
     const dup = rows.findIndex((r, i) => i > 0 && same(r[1], e.host) && same(r[4], e.level) && same(r[5], e.element) &&
       String(r[6] ?? '') === String(e.teams) && String(r[7] ?? '') === String(e.passes) && same(r[10], e.reflections) &&
@@ -419,7 +431,6 @@ async function syncTab(fileId, tab, list, sheetProps) {
     if (dup > 0) { done.push([e, dup + 1]); continue; }
     const r = next++;
     const existing = rows[r - 1] || [];
-    const num = (v) => (v === '' || v == null ? '' : Number(v));
     data.push({ range: `'${tab}'!A${r}:H${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element), num(e.teams), num(e.passes)]] });
     data.push({ range: `'${tab}'!J${r}:K${r}`, values: [[textCell(e.video), textCell(e.reflections)]] });
     if (training) {
@@ -480,7 +491,7 @@ function syncNow() {
         }
         await fetchHistory(s.fileId, tabs);
         saveSettings({ lastSync: Date.now(), tabs });
-        if (written) notes.push(`${written} ${written === 1 ? 'entry' : 'entries'} added to your Judging Record`);
+        if (written) notes.push(`${written} ${written === 1 ? 'entry' : 'entries'} saved to your Judging Record`);
       }
       // Training records: once the helper has them (and they haven't been changed since), they're done on this phone.
       if (CONFIG.apiUrl) saveEntries(entries().map((e) => (TRAINING_FORMS[e.kind] && e.sent && !e.changed ? Object.assign(e, { status: 'synced' }) : e)));
@@ -517,9 +528,18 @@ function openLogForm(id) {
   const f = logForm(); fillDatalists();
   const newTraining = id === 'new-training';
   const apptMatch = /^appt-(\d+)$/.exec(id || '');
-  const e = id && !newTraining && !apptMatch ? entries().find((x) => x.id === id) : null;
-  const draft = !e && !apptMatch && store.get('draft.log', null);
+  const rowMatch = /^row-(\d+)$/.exec(id || '');
+  const e = id && !newTraining && !apptMatch && !rowMatch ? entries().find((x) => x.id === id) : null;
+  const draft = !e && !apptMatch && !rowMatch && store.get('draft.log', null);
   let v = e || draft || {};
+  // Editing a search already in the Judging Record (My record > Edit).
+  const histRow = rowMatch ? ((store.get('history', {}).SSANZ || []).find((x) => x.row === +rowMatch[1]) || null) : null;
+  if (rowMatch && !histRow) { toast('That search could not be found. Tap Sync and refresh, then try again.'); location.hash = 'record'; return; }
+  if (histRow) {
+    const r = histRow.r;
+    v = { kind: 'Judging', tab: 'SSANZ', date: isoDate(r[0]), host: r[1] || '', location: r[2] || '', setter: r[3] || '', level: r[4] || '', element: r[5] || '',
+      teams: r[6] ?? '', passes: r[7] ?? '', video: /^https?:/.test(r[9] || '') ? r[9] : '', reflections: r[10] || '' };
+  }
   if (apptMatch) {
     // Pre-fill from an approved appointment in the JDSC's trial list.
     const a = ((cachedMe() || {}).appointments || [])[+apptMatch[1]];
@@ -536,7 +556,18 @@ function openLogForm(id) {
     if (newTraining && !chipValue(f, 'kind') || (newTraining && chipValue(f, 'kind') === 'Judging' && kinds.length)) { setChip(f, 'kind', kinds[0] || 'Judging'); showKind(); }
   });
   f.reset();
-  f.entryId.value = e ? e.id : '';
+  f.entryId.value = e ? e.id : histRow ? uid() : '';
+  f.dataset.editRow = histRow ? String(histRow.row) : (e && e.editRow ? String(e.editRow) : '');
+  f.dataset.editOrig = histRow ? JSON.stringify({ host: histRow.r[1] || '', level: histRow.r[4] || '', element: histRow.r[5] || '' }) : (e && e.editOrig ? JSON.stringify(e.editOrig) : '');
+  // A training record that has been signed off keeps its type, level, element and supervising judge.
+  const locked = !!(e && e.signed);
+  $$('[data-chips=kind] input, [data-chips=level] input, [data-chips=element] input', f).forEach((inp) => { inp.disabled = locked || (!!histRow && !!inp.closest('[data-chips=kind]')); });
+  f.supervisor.disabled = locked;
+  $('#editNote').hidden = !(locked || histRow || (e && e.sent));
+  $('#editNote').textContent = locked ? 'This record has been signed off. You can change anything except the type, level, element and supervising judge. Your supervisor will be emailed what you changed.'
+    : (e && e.sent) ? 'You\'re changing a record you\'ve already sent. Your supervisor will be emailed what you changed.'
+    : histRow ? 'You\'re changing a search already in your Judging Record. Save, then Sync to update it.' : '';
+  $('#logSave').textContent = (e && e.sent) || histRow ? 'Save changes' : 'Save';
   setChip(f, 'kind', v.kind || 'Judging');
   setChip(f, 'tab', (v.kind && v.kind !== 'Judging') ? (settings().lastTab || 'SSANZ') : (v.tab || settings().lastTab || 'SSANZ'));
   f.supervisor.value = v.supervisor || '';
@@ -829,11 +860,12 @@ function renderRecord() {
       ${!d.pending && (d.teams === '' || d.passes === '') ? `<div style="margin-top:6px"><span class="pill">${d.teams === '' ? 'Teams and passes missing' : 'Passes missing'}</span></div>` : ''}
       ${d.video ? `<div class="small"><a href="${esc(d.video)}" target="_blank" rel="noopener">Video</a></div>` : ''}
       ${d.reflections ? `<div class="refl">${esc(d.reflections)}</div>` : ''}
-      ${d.pending ? `<div style="margin-top:8px"><span class="pill">Waiting to sync</span> <a class="small" href="#log/${esc(d.id)}">Edit</a></div>` : ''}
+      ${d.pending ? `<div style="margin-top:8px"><span class="pill">${d.editRow ? 'Change waiting to sync' : 'Waiting to sync'}</span> <a class="small" href="#log/${esc(d.id)}">Edit</a></div>` : ''}
+      ${!d.pending && d.row ? `<div style="margin-top:8px"><a class="small" href="#log/row-${d.row}">Edit</a></div>` : ''}
       ${d.kind && d.kind !== 'Judging' ? `<div style="margin-top:8px"><a class="small" href="#training">See supervisor comments in My training</a></div>` : ''}
     </div>`;
   const items = pend.map((e) => ({ ...e, dateText: nzDate(e.date), pending: true }))
-    .concat(hist.filter((x) => setByMe(x.r[3], s.name)).slice().reverse().map((x) => ({ date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], teams: x.r[6] ?? '', passes: x.r[7] ?? '', video: /^https?:/.test(x.r[9] || '') ? x.r[9] : '', reflections: x.r[10],
+    .concat(hist.filter((x) => setByMe(x.r[3], s.name) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], teams: x.r[6] ?? '', passes: x.r[7] ?? '', video: /^https?:/.test(x.r[9] || '') ? x.r[9] : '', reflections: x.r[10],
       kind: 'Judging', supervisor: '' })));
   items.forEach((d, i) => { d.idx = i; });
   recordItems = items;
@@ -996,6 +1028,7 @@ document.addEventListener('DOMContentLoaded', () => {
   f.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const e = readLogForm();
+    if (f.dataset.editRow) { e.editRow = +f.dataset.editRow; try { e.editOrig = JSON.parse(f.dataset.editOrig || 'null'); } catch (x) { e.editOrig = null; } }
     if (!e.level) { toast('Tap a Level.'); return; }
     if (!e.element) { toast('Tap an Element.'); return; }
     if (!e.setter) {
@@ -1014,7 +1047,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!form.levels.includes(e.level)) { toast(`${e.kind} is for ${form.levels.join(' or ')} level.`); return; }
       if (!['Interior', 'Exterior', 'Container', 'Vehicle'].includes(e.element)) { toast('Training is recorded for Interior, Exterior, Container or Vehicle.'); return; }
       const old = entries().find((x) => x.id === e.id);
-      if (old && old.sent) { e.sent = old.sent; e.changed = true; }
+      if (old && old.sent) { e.sent = old.sent; e.changed = true; e.signed = old.signed; }
       if (old && old.status === 'synced') e.status = 'synced';
     }
     const list = entries(); const i = list.findIndex((x) => x.id === e.id);
@@ -1026,7 +1059,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const lt = settings().lastTrial;
     if (e.host && (!lt || e.date >= lt.date)) saveSettings({ lastTrial: { date: e.date, host: e.host, location: e.location } });
     if (e.kind === 'Judging') saveSettings({ lastTab: e.tab });
-    if (form) toast(navigator.onLine ? `Saved. Tap Sync now to send it to ${e.supervisor}.` : `Saved on this phone. Sync when you have signal to send it to ${e.supervisor}.`, 5000);
+    if (form && e.changed) toast(navigator.onLine ? `Saved. Tap Sync now to send your changes. ${e.supervisor} will be emailed what changed.` : 'Saved on this phone. Sync when you have signal to send your changes.', 6000);
+    else if (form) toast(navigator.onLine ? `Saved. Tap Sync now to send it to ${e.supervisor}.` : `Saved on this phone. Sync when you have signal to send it to ${e.supervisor}.`, 5000);
+    else if (e.editRow) toast(navigator.onLine ? 'Saved. Tap Sync now to update your Judging Record.' : 'Saved on this phone. Sync when you have signal to update your Judging Record.', 5000);
     else toast(navigator.onLine && settings().fileId ? 'Saved. Tap Sync now to add it to your Judging Record.' : 'Saved on this phone. Sync when you have signal.');
     location.hash = form ? 'training' : 'home';
   });

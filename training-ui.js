@@ -373,11 +373,11 @@ async function renderReview(id) {
   const box = $('#reviewBody');
   const local = entries().find((e) => e.id === id && !e.sent);
   if (local) { location.hash = 'log/' + encodeURIComponent(id); return; }
-  let rec = findCachedRecord(id), canComplete = false;
+  let rec = findCachedRecord(id), canComplete = false, canEdit = null;
   if (tokenReady() || !rec) {
     if (!tokenReady() && !cachedMe()) { signInPrompt(box, 'Sign in with Google to open this training record.', () => renderReview(id)); return; }
     box.innerHTML = rec ? box.innerHTML : '<p class="muted">Loading…</p>';
-    try { const out = await callApi('get', { id }); rec = out.record; canComplete = out.canComplete; }
+    try { const out = await callApi('get', { id }); rec = out.record; canComplete = out.canComplete; canEdit = { trainee: out.canEditTrainee, supervisor: out.canEditSupervisor }; }
     catch (e) {
       if (!rec) { signInPrompt(box, e.message, () => renderReview(id)); return; }
     }
@@ -387,12 +387,27 @@ async function renderReview(id) {
     const me = cachedMe() || {};
     canComplete = me.isAdmin || (me.todo || []).some((r) => r.id === rec.id);
   }
-  box.innerHTML = reviewHtml(rec, canComplete);
+  const me = cachedMe() || {};
+  if (!canEdit) canEdit = {
+    trainee: rec.status !== 'Withdrawn' && !!(me.person && normText(me.person.name) === normText(rec.trainee)),
+    supervisor: rec.status === 'Complete' && (me.isAdmin || (me.supervised || []).some((r) => r.id === rec.id)),
+  };
+  showReview(box, rec, canComplete, canEdit, false);
+}
+/* Draw the record. editing = true shows the supervisor's form again, filled in, to change their part. */
+function showReview(box, rec, canComplete, canEdit, editing) {
+  box.innerHTML = reviewHtml(rec, canComplete, false, canEdit, editing);
   addVoice(box);
+  const et = $('[data-edit-trainee]', box);
+  if (et) et.addEventListener('click', () => editTraineePart(rec));
+  const es = $('[data-edit-sup]', box);
+  if (es) es.addEventListener('click', () => { showReview(box, rec, canComplete, canEdit, true); $('#supForm', box).scrollIntoView({ block: 'start' }); });
+  const cancel = $('[data-edit-cancel]', box);
+  if (cancel) cancel.addEventListener('click', () => showReview(box, rec, canComplete, canEdit, false));
   const form = $('#supForm', box);
   if (form) {
-    const key = 'draft.review.' + rec.id;
-    const d = store.get(key, null);
+    const key = 'draft.review.' + rec.id + (editing ? '.edit' : '');
+    const d = editing ? (store.get(key, null) || rec.supervisorPart) : store.get(key, null);
     if (d) { $$('[data-area]', form).forEach((el, i) => { const a = (d.areas || [])[i] || {}; el.checked = !!a.ticked; }); $$('[data-note]', form).forEach((el, i) => { el.value = ((d.areas || [])[i] || {}).note || ''; }); form.comments.value = d.comments || ''; }
     const read = () => ({ areas: $$('[data-area]', form).map((el, i) => ({ ticked: el.checked, note: $$('[data-note]', form)[i].value.trim() })), comments: form.comments.value.trim() });
     form.addEventListener('input', () => store.set(key, read()));
@@ -401,7 +416,18 @@ async function renderReview(id) {
       ev.preventDefault();
       const part = read();
       if (!part.comments) { toast('Please add your comments.'); return; }
-      if (!confirm(`Complete and sign this record for ${rec.trainee}?\n\nYour name and Google account stand in for your signature. It can't be changed afterwards.`)) return;
+      if (editing) {
+        const btn = $('button[type=submit]', form); btn.disabled = true; btn.textContent = 'Saving…';
+        callApi('amend', { id: rec.id, supervisorPart: part })
+          .then((out) => {
+            localStorage.removeItem('jl.' + key);
+            toast(out.unchanged ? 'Nothing was changed.' : `Changes saved. ${rec.trainee} has been emailed what changed.`, 5000);
+            return refreshMe().catch(() => {}).then(() => showReview(box, out.record, false, canEdit, false));
+          })
+          .catch((e) => { toast(e.message, 6000); btn.disabled = false; btn.textContent = 'Save changes'; });
+        return;
+      }
+      if (!confirm(`Complete and sign this record for ${rec.trainee}?\n\nYour name and Google account stand in for your signature. You can still change your comments later.`)) return;
       const btn = $('button[type=submit]', form); btn.disabled = true; btn.textContent = 'Saving…';
       callApi('complete', { id: rec.id, supervisorPart: part })
         .then(() => { localStorage.removeItem('jl.' + key); todoThanks = { trainee: rec.trainee, kind: rec.kind }; return refreshMe().catch(() => {}); })
@@ -415,7 +441,45 @@ async function renderReview(id) {
     callApi('withdraw', { id: rec.id }).then(() => refreshMe()).then(() => { toast('Withdrawn.'); location.hash = 'training'; }).catch((e) => toast(e.message, 6000));
   });
 }
-function reviewHtml(rec, canComplete, printing) {
+/* The trainee changes their part: the record opens in Log a search, filled in, and is sent again on Sync. */
+function editTraineePart(rec) {
+  const t = rec.traineePart || {};
+  const form = TRAINING_FORMS[rec.kind] || { traineeExtras: [] };
+  const extras = {}; form.traineeExtras.forEach(([k]) => { if (t[k] !== undefined) extras[k] = t[k]; });
+  const list = entries().filter((x) => x.id !== rec.id);
+  list.push({
+    id: rec.id, kind: rec.kind, tab: CONFIG.trainingTab, date: t.date || rec.date, host: t.host || rec.host, location: t.location || rec.venue || '',
+    level: t.level || rec.level, element: t.element || rec.element, supervisor: t.supervisor || rec.supervisor, setter: t.setter || '',
+    teams: t.teams ?? '', passes: t.passes ?? '', video: t.video || '', reflections: t.reflections || '', extras,
+    sent: Date.now(), changed: false, status: 'synced', signed: rec.status === 'Complete',
+  });
+  if (!saveEntries(list)) return;
+  location.hash = 'log/' + encodeURIComponent(rec.id);
+}
+function editsHtml(rec) {
+  const list = rec.edits || [];
+  if (!list.length) return '';
+  return `<div class="edits small muted">${list.map((l) => `<div><i>${esc(l.replace(/^Edited (\d{4}-\d{2}-\d{2})/, (m, d) => 'Edited ' + nzDate(d)))}</i></div>`).join('')}</div>`;
+}
+function supFormHtml(rec, formDef, editing) {
+  let group = '';
+  return `<form id="supForm" class="card" autocomplete="off"><h3>${esc(formDef.supervisorTitle)}${editing ? ' – change your part' : ' to complete'}</h3>` +
+    (formDef.intro ? `<p class="small muted">${esc(formDef.intro)}</p>` : '') +
+    formDef.areas.map(([g, title, desc], i) => {
+      const head = g !== group ? `<h4>${esc(g)}</h4>` : ''; group = g;
+      return `${head}<div class="area"><label class="tick"><input type="checkbox" data-area="${i}"><span><b>${esc(title)}</b><span>${esc(desc)}</span></span></label>
+        <input type="text" data-note="${i}" placeholder="Comment (optional)"></div>`;
+    }).join('') +
+    `<label class="f" for="supComments">${esc(formDef.supervisorTitle)}'s comments</label>
+    <textarea id="supComments" name="comments" data-voice required></textarea>` +
+    (editing
+      ? `<div class="actions"><button class="btn block" type="submit">Save changes</button><button class="btn ghost block" type="button" data-edit-cancel>Cancel</button></div>
+        <p class="small muted">It stays signed off. ${esc(rec.trainee)} will be emailed what you changed.</p></form>`
+      : `<div class="actions"><button class="btn block" type="submit">Complete and sign</button></div>
+        <p class="small muted">Your name and Google account stand in for your signature. ${esc(rec.trainee)} and the JDSC get a copy, and the trainee's record in the JDSC master sheet is updated.</p></form>`);
+}
+function reviewHtml(rec, canComplete, printing, canEdit, editing) {
+  canEdit = printing ? {} : (canEdit || {});
   const t = rec.traineePart || {};
   const formDef = TRAINING_FORMS[rec.kind] || { areas: [], supervisorTitle: 'Supervising judge', title: rec.kind };
   const row = (k, v) => (v === '' || v == null || v === false ? '' : `<div class="kv"><span>${esc(k)}</span><div>${esc(v === true ? 'Yes' : v)}</div></div>`);
@@ -429,9 +493,12 @@ function reviewHtml(rec, canComplete, printing) {
     row('Photo taken', t.photoTaken) + row('Video taken', t.videoTaken) +
     (t.video ? `<div class="kv"><span>Photo/video</span><div><a href="${esc(t.video)}" target="_blank" rel="noopener">Open link</a></div></div>` : '') +
     row('Search area review & preparation', t.areaPrep) + row('Environmental factors', t.environment) + row('Search design', t.searchDesign) +
-    row(formDef.supervisorTitle, rec.supervisor) + row('Trainee learning / reflections', t.reflections) + `</div>`;
+    row(formDef.supervisorTitle, rec.supervisor) + row('Trainee learning / reflections', t.reflections) +
+    (canEdit.trainee ? `<div class="actions"><button class="btn ghost block" data-edit-trainee>Edit my part</button></div>` : '') + `</div>`;
   const s = rec.supervisorPart;
-  if (s) {
+  if (s && editing) {
+    html += supFormHtml(rec, formDef, true);
+  } else if (s) {
     html += `<div class="card"><h3>${esc(formDef.supervisorTitle)}</h3>`;
     if (formDef.areas.length) {
       let group = '';
@@ -443,24 +510,15 @@ function reviewHtml(rec, canComplete, printing) {
     }
     html += `<h4>Comments</h4><p class="refl">${esc(s.comments || '')}</p>
       <p class="small muted">Signed in the Judge Log by ${esc(s.signedBy || '')} on ${esc(nzDate(String(s.signedAt || '').slice(0, 10)))}.</p>` +
+      (canEdit.supervisor ? `<div class="actions"><button class="btn ghost block" data-edit-sup>Edit my comments</button></div>` : '') +
       (rec.pdf && me.isAdmin ? `<p class="small"><a href="${esc(rec.pdf)}" target="_blank" rel="noopener">PDF copy in Drive</a></p>` : '') + `</div>`;
   } else if (canComplete) {
-    let group = '';
-    html += `<form id="supForm" class="card" autocomplete="off"><h3>${esc(formDef.supervisorTitle)} to complete</h3>` +
-      (formDef.intro ? `<p class="small muted">${esc(formDef.intro)}</p>` : '') +
-      formDef.areas.map(([g, title, desc], i) => {
-        const head = g !== group ? `<h4>${esc(g)}</h4>` : ''; group = g;
-        return `${head}<div class="area"><label class="tick"><input type="checkbox" data-area="${i}"><span><b>${esc(title)}</b><span>${esc(desc)}</span></span></label>
-          <input type="text" data-note="${i}" placeholder="Comment (optional)"></div>`;
-      }).join('') +
-      `<label class="f" for="supComments">${esc(formDef.supervisorTitle)}'s comments</label>
-      <textarea id="supComments" name="comments" data-voice required></textarea>
-      <div class="actions"><button class="btn block" type="submit">Complete and sign</button></div>
-      <p class="small muted">Your name and Google account stand in for your signature. ${esc(rec.trainee)} and the JDSC get a copy, and the trainee's record in the JDSC master sheet is updated.</p></form>`;
+    html += supFormHtml(rec, formDef, false);
   } else if (rec.status === 'Waiting for supervisor') {
     html += `<div class="card"><p>Waiting for <b>${esc(rec.supervisor)}</b> to add their comments.</p>` +
-      (mine && !printing ? `<p class="small muted">Need to change something? Open it under Log a search on the phone you sent it from, or withdraw it and send a new one.</p><button class="btn ghost small" data-withdraw>Withdraw</button>` : '') + `</div>`;
+      (mine && !printing ? `<p class="small muted">Sent by mistake? Withdraw it and your supervisor will no longer see it.</p><button class="btn ghost small" data-withdraw>Withdraw</button>` : '') + `</div>`;
   }
+  html += editsHtml(rec);
   return html;
 }
 
