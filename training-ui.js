@@ -265,6 +265,12 @@ async function renderTraining() {
 }
 /* Approved appointments from the JDSC's yearly Trials tabs. */
 const APPT_CLASS = { Upcoming: '', 'Signed off': 'ok', 'Waiting for supervisor': 'warn', 'Record to send': 'bad', Completed: '' };
+/* One date once the record is logged (its own date); the trial's dates (e.g. 21–22/11/2026) before that. */
+function apptDate(a) {
+  if (!a.end || a.end === a.date || a.recordId) return nzDate(a.date);
+  const [y1, m1, d1] = a.date.split('-'), [y2, m2, d2] = a.end.split('-');
+  return m1 === m2 && y1 === y2 ? `${+d1}–${nzDate(a.end)}` : `${nzDate(a.date)}–${nzDate(a.end)}`;
+}
 function appointmentsHtml(me, admin) {
   const list = (me && me.appointments) || [];
   if (!me) return '';
@@ -274,7 +280,7 @@ function appointmentsHtml(me, admin) {
     const i = list.indexOf(a);
     const action = a.status === 'Record to send' && !admin ? `<a class="btn small" href="#log/appt-${i}">Log it</a>`
       : a.recordId ? `<a class="small" href="#review/${encodeURIComponent(a.recordId)}">Open record</a>` : '';
-    return `<div class="entry"><div class="top"><span>${esc(a.kind)}: ${esc(a.level)} ${esc(a.element || a.elementText)}</span><span>${esc(nzDate(a.date))}</span></div>
+    return `<div class="entry"><div class="top"><span>${esc(a.kind)}: ${esc(a.level)} ${esc(a.element || a.elementText)}</span><span>${esc(apptDate(a))}</span></div>
       <div class="meta">${esc(a.host)}${a.venue && a.venue !== 'TBC' ? ' · ' + esc(a.venue) : ''}${a.supervisor ? ' · ' + esc(a.supervisor) : ''}</div>
       <div class="row-actions"><span class="pill ${APPT_CLASS[a.status] || ''}">${esc(a.status)}</span>${action}</div></div>`;
   };

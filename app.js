@@ -543,7 +543,9 @@ function openLogForm(id) {
   if (apptMatch) {
     // Pre-fill from an approved appointment in the JDSC's trial list.
     const a = ((cachedMe() || {}).appointments || [])[+apptMatch[1]];
-    if (a) v = { kind: a.kind, date: a.date, host: a.host, location: a.venue && a.venue !== 'TBC' ? a.venue : '', level: a.level, element: a.element, supervisor: a.supervisor, extras: {} };
+    // A 2 or 3 day trial: today if the trial is on now, otherwise its first day (change it if needed).
+    const day = a && a.end && a.date <= today() && today() <= a.end ? today() : a && a.date;
+    if (a) v = { kind: a.kind, date: day, host: a.host, location: a.venue && a.venue !== 'TBC' ? a.venue : '', level: a.level, element: a.element, supervisor: a.supervisor, extras: {} };
   }
   if (newTraining && (!v.kind || v.kind === 'Judging')) v = Object.assign({}, v, { kind: '' });
   // Only offer the training the JDSC has approved for this stage.
