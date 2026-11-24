@@ -476,7 +476,7 @@ function supFormHtml(rec, formDef, editing) {
       ? `<div class="actions"><button class="btn block" type="submit">Save changes</button><button class="btn ghost block" type="button" data-edit-cancel>Cancel</button></div>
         <p class="small muted">It stays signed off. ${esc(rec.trainee)} will be emailed what you changed.</p></form>`
       : `<div class="actions"><button class="btn block" type="submit">Complete and sign</button></div>
-        <p class="small muted">Your name and Google account stand in for your signature. ${esc(rec.trainee)} and the JDSC get a copy, and the trainee's record in the JDSC master sheet is updated.</p></form>`);
+        <p class="small muted">Your name and Google account stand in for your signature. ${esc(rec.trainee)} gets a copy, and the trainee's record in the JDSC master sheet is updated.</p></form>`);
 }
 function reviewHtml(rec, canComplete, printing, canEdit, editing) {
   canEdit = printing ? {} : (canEdit || {});
