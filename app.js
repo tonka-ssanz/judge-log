@@ -807,7 +807,7 @@ function setByMe(setter, myName) {
 /* Code from the Element: Buried Hide belongs to Buried Hides; the four search elements are Nosework. */
 function searchCode(element) {
   const e = String(element || '').trim().toLowerCase();
-  if (/buried/.test(e)) return 'Buried Hides';
+  if (/buried/.test(e) || /^bh\b/.test(e)) return 'Buried Hides'; // e.g. "BH - sand", "BH - water"
   if (['container', 'containers', 'interior', 'interiors', 'exterior', 'exteriors', 'vehicle', 'vehicles'].includes(e)) return 'Nosework';
   return 'Other';
 }
@@ -827,13 +827,16 @@ function renderRecord() {
   // Only searches where this judge set the hide(s) count towards the statistics and pass rates.
   const all = hist.map((x) => ({ setter: x.r[3], level: x.r[4], element: x.r[5], teams: +x.r[6] || 0, passes: +x.r[7] || 0, hasPasses: x.r[7] !== '' && x.r[7] != null }));
   const mine = all.filter((x) => setByMe(x.setter, s.name));
+  // Rows with no teams entered (e.g. imported records with no details) are listed but not counted.
   const sum = (list) => {
-    const rated = list.filter((x) => x.teams && x.hasPasses);
+    const counted = list.filter((x) => x.teams);
+    const rated = counted.filter((x) => x.hasPasses);
     const rate = rated.length ? Math.round((rated.reduce((a, x) => a + x.passes / x.teams, 0) / rated.length) * 100) + '%' : '–';
-    return { n: list.length, teams: list.reduce((a, x) => a + x.teams, 0), rate };
+    return { n: counted.length, teams: counted.reduce((a, x) => a + x.teams, 0), rate };
   };
   const tot = sum(mine);
   const others = all.length - mine.length;
+  const noTeams = mine.filter((x) => !x.teams).length;
   $('#recordStats').innerHTML =
     `<div class="stat"><b>${tot.n}</b><span>Searches judged</span></div>` +
     `<div class="stat"><b>${tot.teams}</b><span>Teams</span></div>` +
@@ -842,7 +845,7 @@ function renderRecord() {
   const LEVELS = ['Novice', 'Intermediate', 'Advanced', 'Excellent', 'Premium'];
   const lvOrder = (l) => { const i = LEVELS.indexOf(l); return i < 0 ? 99 : i; };
   const codes = ['Nosework', 'Buried Hides', 'Other'].map((code) => {
-    const list = mine.filter((x) => searchCode(x.element) === code);
+    const list = mine.filter((x) => x.teams && searchCode(x.element) === code);
     const levels = [...new Set(list.map((x) => x.level || '–'))].sort((a, b) => lvOrder(a) - lvOrder(b) || a.localeCompare(b));
     return { code, list, levels };
   }).filter((c) => c.list.length);
@@ -854,7 +857,7 @@ function renderRecord() {
       `</tbody></table></div>`;
   }).join('') : '';
   $('#recordNote').innerHTML = all.length
-    ? `<p class="small muted">Only searches where you set the hides are shown and counted.${others ? ` ${others} search${others === 1 ? '' : 'es'} with hides set by someone else left out.` : ''}</p>` : '';
+    ? `<p class="small muted">Only searches where you set the hides are shown and counted.${others ? ` ${others} search${others === 1 ? '' : 'es'} with hides set by someone else left out.` : ''}${noTeams ? ` ${noTeams} search${noTeams === 1 ? '' : 'es'} with no teams entered not counted yet.` : ''}</p>` : '';
 
   const rowHtml = (d) => `<div class="entry">
       <div class="top"><span>${d.kind && d.kind !== 'Judging' ? esc(d.kind) + ': ' : ''}${esc(d.level)} ${esc(d.element)}</span><span>${esc(d.dateText)}</span></div>
