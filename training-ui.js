@@ -601,8 +601,14 @@ document.addEventListener('click', (ev) => {
   try { localStorage.setItem('jl.adminTraineesOnly', only ? '1' : '0'); } catch (e) { /* storage off */ }
 });
 /* Their Judging Record in Drive (or their folder in Judges Documents if no record is found). */
+/* Open Google files as the JDSC account, whatever the browser's default Google account is. */
+function asJdsc(url) {
+  if (!url) return url;
+  const [base, hash] = String(url).split('#');
+  return base + (base.includes('?') ? '&' : '?') + 'authuser=' + encodeURIComponent(CONFIG.jdsc) + (hash ? '#' + hash : '');
+}
 function driveLinksHtml(out) {
-  const open = (url, text) => `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(url)}">${text}</a></div>`;
+  const open = (url, text) => `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(asJdsc(url))}">${text}</a></div>`;
   if (out.recordUrl) return open(out.recordUrl, 'Open their Judging Record');
   if (out.folderUrl) return open(out.folderUrl, 'Open their folder in Drive') + `<p class="small muted">No Judging Record found in their folder.</p>`;
   return `<p class="small muted">No Judging Record or folder found for them in Judges Documents.</p>`;
@@ -634,7 +640,7 @@ function adminPersonHtml(out) {
   html += modulesHtml(out.modules, true);
   html += signoffsHtml(out.progress);
   html += driveLinksHtml(out);
-  if (out.masterUrl) html += `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(out.masterUrl)}">Open their row in the master sheet</a></div>
+  if (out.masterUrl) html += `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(asJdsc(out.masterUrl))}">Open their row in the master sheet</a></div>
     <p class="small muted">Make all changes in Judges and Trials (master): "-" = not required, "Waived" = waived, a date in "Date SWI's Approved" opens the next stage, a date in "Date Promoted" when they pass. Then change their Level.</p>`;
   html += appointmentsHtml(out.person && out.appointments ? { appointments: out.appointments } : null, true);
   if (out.records.length) html += `<h2>Training records</h2><div class="card">${out.records.map((r) => recordRow(r, `#review/${encodeURIComponent(r.id)}`)).join('')}</div>`;
