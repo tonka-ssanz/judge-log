@@ -600,10 +600,17 @@ document.addEventListener('click', (ev) => {
   $$('[data-judges]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   try { localStorage.setItem('jl.adminTraineesOnly', only ? '1' : '0'); } catch (e) { /* storage off */ }
 });
+/* Their Judging Record in Drive (or their folder in Judges Documents if no record is found). */
+function driveLinksHtml(out) {
+  const open = (url, text) => `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(url)}">${text}</a></div>`;
+  if (out.recordUrl) return open(out.recordUrl, 'Open their Judging Record');
+  if (out.folderUrl) return open(out.folderUrl, 'Open their folder in Drive') + `<p class="small muted">No Judging Record found in their folder.</p>`;
+  return `<p class="small muted">No Judging Record or folder found for them in Judges Documents.</p>`;
+}
 function adminPersonHtml(out) {
   const st = out.progress.stage;
   let html = `<div class="card"><b class="who-name">${esc(out.person.name)}</b><div class="who-status"><span class="who-level">${esc(levelName(out.person.level))}</span> <span class="pill ${out.person.status === 'Active' ? 'ok' : out.person.status === 'Resigned' ? 'bad' : 'warn'}">${esc(out.person.status)}</span></div></div>`;
-  if (!st) return html + `<div class="card"><p>Not currently training. To start their training, change their Level in the master sheet (for example to "Nov Trainee").</p></div><div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
+  if (!st) return html + `<div class="card"><p>Not currently training. To start their training, change their Level in the master sheet (for example to "Nov Trainee").</p></div>` + driveLinksHtml(out) + `<div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
   const stages = [st.firstGroup || (st.name === 'SWI' ? st.group : null), st.secondGroup || (st.name === 'second' ? st.group : null)].filter(Boolean);
   stages.forEach((g, idx) => {
     const grid = out.progress.grid[g]; if (!grid) return;
@@ -626,6 +633,7 @@ function adminPersonHtml(out) {
   });
   html += modulesHtml(out.modules, true);
   html += signoffsHtml(out.progress);
+  html += driveLinksHtml(out);
   if (out.masterUrl) html += `<div class="actions"><a class="btn block" target="_blank" rel="noopener" href="${esc(out.masterUrl)}">Open their row in the master sheet</a></div>
     <p class="small muted">Make all changes in Judges and Trials (master): "-" = not required, "Waived" = waived, a date in "Date SWI's Approved" opens the next stage, a date in "Date Promoted" when they pass. Then change their Level.</p>`;
   html += appointmentsHtml(out.person && out.appointments ? { appointments: out.appointments } : null, true);
