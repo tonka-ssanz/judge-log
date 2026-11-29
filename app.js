@@ -391,9 +391,12 @@ async function checkRecord(fileId) {
   const titles = meta.sheets.map((s) => s.properties.title);
   const tabs = CONFIG.tabs.filter((t) => titles.includes(t));
   if (!tabs.includes('SSANZ')) throw new Error('That spreadsheet has no "SSANZ" tab. Is it your Judging Record?');
-  const head = await api(`${fileId}/values/${q('SSANZ')}!A1:L1`);
+  const head = await api(`${fileId}/values/${q('SSANZ')}!A1:R1`);
   const h = (head.values && head.values[0]) || [];
-  if (h[0] !== 'Date' || h[6] !== 'Teams') throw new Error('That spreadsheet doesn\'t look like a Judging Record (row 1 should start "Date, Host Organisation…").');
+  if (h[0] !== 'Date') throw new Error('That spreadsheet doesn\'t look like a Judging Record (row 1 should start "Date, Host Organisation…").');
+  // v35: the SSANZ tab must have the new Hides Set / Sourced columns before the app writes to it.
+  if (h[6] === 'Teams') throw new Error('Your Judging Record hasn\'t been changed to the new layout (No. of Hides Set, Sourced 0-5 Hides) yet. Your searches are safe on this phone – the JDSC will update it shortly, then tap Sync again.');
+  if (SSANZ_HEAD.some((x, i) => h[COL.hides + i] !== x)) throw new Error('The headings in row 1 of your SSANZ tab have been changed, so the app can\'t tell where to write. Ask the JDSC to check it. Your searches are safe on this phone.');
   return tabs;
 }
 
@@ -401,17 +404,20 @@ const textCell = (v) => { v = String(v || ''); return /^[=+\-@]/.test(v) ? "'" +
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 async function syncTab(fileId, tab, list, sheetProps) {
-  const training = tab === CONFIG.trainingTab;
   const rowCount = sheetProps.gridProperties.rowCount;
-  const got = await api(`${fileId}/values/${q(tab)}!A1:M${rowCount}?valueRenderOption=FORMULA`);
+  const got = await api(`${fileId}/values/${q(tab)}!A1:R${rowCount}?valueRenderOption=FORMULA`);
   const rows = got.values || [];
-  let last = 0; // last row (1-based) with data the judge typed
-  const typed = training ? [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12] : [0, 1, 2, 3, 4, 5, 6, 7, 9, 10];
+  let last = 0; // last row (1-based) with data the judge typed (not the formula columns)
+  const typed = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 16];
   rows.forEach((r, i) => { if (i > 0 && typed.some((c) => r[c] !== undefined && r[c] !== '')) last = i + 1; });
   let next = Math.max(last + 1, 2);
 
   const data = []; const done = [];
-  const num = (v) => (v === '' || v == null ? '' : Number(v));
+  const write = (e, r, existing) => {
+    data.push({ range: `'${tab}'!A${r}:N${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element)].concat(resultCells(e, r))] });
+    data.push({ range: `'${tab}'!O${r}:Q${r}`, values: [[rateFormula(r), textCell(e.video), textCell(e.reflections)]] });
+    if (existing && !existing[COL.avg]) data.push({ range: `'${tab}'!R${r}`, values: [[r === 2 ? '=O2' : `=AVERAGE($O$2:O${r})`]] });
+  };
   for (const e of list.filter((x) => x.editRow)) {
     // A change to a search already in the sheet: find its row again (rows may have moved) and overwrite it.
     const o = e.editOrig || {};
@@ -419,27 +425,19 @@ async function syncTab(fileId, tab, list, sheetProps) {
     let r = fits(rows[e.editRow - 1]) ? e.editRow : 0;
     if (!r) { const i = rows.findIndex((x, j) => j > 0 && fits(x)); if (i > 0) r = i + 1; }
     if (!r) { toast('One changed search could not be found in your Judging Record. It is still on this phone.', 6000); continue; }
-    data.push({ range: `'${tab}'!A${r}:H${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element), num(e.teams), num(e.passes)]] });
-    data.push({ range: `'${tab}'!J${r}:K${r}`, values: [[textCell(e.video), textCell(e.reflections)]] });
+    write(e, r, null);
     done.push([e, r]);
   }
   for (const e of list.filter((x) => !x.editRow)) {
     // Already written on an earlier sync whose reply was lost? Don't add it twice.
-    const dup = rows.findIndex((r, i) => i > 0 && same(r[1], e.host) && same(r[4], e.level) && same(r[5], e.element) &&
-      String(r[6] ?? '') === String(e.teams) && String(r[7] ?? '') === String(e.passes) && same(r[10], e.reflections) &&
-      (!training || same(r[11], e.kind)));
+    const dup = rows.findIndex((r, i) => {
+      if (i === 0 || !same(r[1], e.host) || !same(r[4], e.level) || !same(r[5], e.element)) return false;
+      const v = rowVals(r);
+      return String(v.teams) === String(e.teams) && String(v.passes) === String(e.passes) && same(v.reflections, e.reflections);
+    });
     if (dup > 0) { done.push([e, dup + 1]); continue; }
     const r = next++;
-    const existing = rows[r - 1] || [];
-    data.push({ range: `'${tab}'!A${r}:H${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element), num(e.teams), num(e.passes)]] });
-    data.push({ range: `'${tab}'!J${r}:K${r}`, values: [[textCell(e.video), textCell(e.reflections)]] });
-    if (training) {
-      data.push({ range: `'${tab}'!L${r}:M${r}`, values: [[e.kind, textCell(e.supervisor)]] });
-      data.push({ range: `'${tab}'!I${r}`, values: [[`=IF(AND(ISNUMBER(G${r}),G${r}>0,ISNUMBER(H${r})),H${r}/G${r},"")`]] });
-    } else {
-      if (!existing[8]) data.push({ range: `'${tab}'!I${r}`, values: [[`=(H${r}/G${r})`]] });
-      if (!existing[11]) data.push({ range: `'${tab}'!L${r}`, values: [[r === 2 ? '=I2' : `=AVERAGE($I$2:I${r})`]] });
-    }
+    write(e, r, rows[r - 1] || []);
     done.push([e, r]);
   }
   const needRows = next - 1 - rowCount;
@@ -451,7 +449,7 @@ async function syncTab(fileId, tab, list, sheetProps) {
 }
 
 async function fetchHistory(fileId, tabs) {
-  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:M').join('&');
+  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:R').join('&');
   const got = await api(`${fileId}/values:batchGet?${ranges}`);
   const history = {};
   got.valueRanges.forEach((vr, i) => {
@@ -537,8 +535,7 @@ function openLogForm(id) {
   if (rowMatch && !histRow) { toast('That search could not be found. Tap Sync and refresh, then try again.'); location.hash = 'record'; return; }
   if (histRow) {
     const r = histRow.r;
-    v = { kind: 'Judging', tab: 'SSANZ', date: isoDate(r[0]), host: r[1] || '', location: r[2] || '', setter: r[3] || '', level: r[4] || '', element: r[5] || '',
-      teams: r[6] ?? '', passes: r[7] ?? '', video: /^https?:/.test(r[9] || '') ? r[9] : '', reflections: r[10] || '' };
+    v = Object.assign({ kind: 'Judging', tab: 'SSANZ', date: isoDate(r[0]), host: r[1] || '', location: r[2] || '', setter: r[3] || '', level: r[4] || '', element: r[5] || '' }, rowVals(r));
   }
   if (apptMatch) {
     // Pre-fill from an approved appointment in the JDSC's trial list.
@@ -574,7 +571,7 @@ function openLogForm(id) {
   setChip(f, 'tab', (v.kind && v.kind !== 'Judging') ? (settings().lastTab || 'SSANZ') : (v.tab || settings().lastTab || 'SSANZ'));
   f.supervisor.value = v.supervisor || '';
   f.date.value = v.date || today();
-  ['host', 'location', 'setter', 'teams', 'passes', 'video'].forEach((k) => { f[k].value = v[k] == null ? '' : v[k]; });
+  ['host', 'location', 'setter', 'teams', 'video'].forEach((k) => { f[k].value = v[k] == null ? '' : v[k]; });
   fillReflections(f, v.reflections);
   // Who set the hide(s): the tiles are drawn by renderSetter() (from showKind) to suit the search type.
   const choice = v.setter ? setterChoiceFrom(v.kind || 'Judging', v.setter, v.supervisor) : '';
@@ -582,7 +579,9 @@ function openLogForm(id) {
   if (choice !== 'Someone else') f.setter.value = '';
   setChip(f, 'level', v.level || ''); setElement(f, v.element || '');
   $('#deleteEntry').hidden = !e || e.sent;
-  showKind(v.extras || {}); updateRate();
+  f.hides.dataset.touched = '';
+  showKind(v.extras || {});
+  renderHides(f, v.hides); renderSourced(f, { pass: v.passes ?? '', 1: v.s1 ?? '', 2: v.s2 ?? '', 3: v.s3 ?? '', 4: v.s4 ?? '' });
   // New search with no trial filled in yet: suggest the trial on today's date.
   f.dataset.guessHost = '';
   if (!e && !apptMatch && !v.host) autoTrial(f);
@@ -718,9 +717,10 @@ function showKind(values) {
   $('#judgingOnly').hidden = training; $('#trainingOnly').hidden = !training;
   $('#locLabel').textContent = training ? 'Venue' : 'Trial location';
   $('#teamsLabel').innerHTML = 'Teams judged<span class="hint">Number of teams judged</span>';
-  $('#passesLabel').innerHTML = training ? 'Sourced in time (S)<span class="hint">Teams that sourced the hide within the time allowed</span>' : 'Passes<span class="hint">Correct calls on all hides in time</span>';
-  // SWI trainees never set the hides, so the SWI form doesn't ask for Sourced in time.
-  $('#fPasses').parentElement.hidden = !!form && form.code === 'SWI';
+  // SWI trainees never set the hides, so the SWI form doesn't ask how many hides were set or sourced.
+  const swi = !!form && form.code === 'SWI';
+  $('#hidesBlock').hidden = swi; $('#sourcedBlock').hidden = swi;
+  renderHides(f);
   $('#reflLabel').textContent = training ? 'Trainee learning / reflections' : 'Reflections';
   $('#fSup').previousElementSibling.textContent = form ? form.supervisorTitle : 'Supervising judge';
   renderSetter();
@@ -784,16 +784,116 @@ function readLogForm() {
   return {
     id: f.entryId.value || uid(), kind, tab: kind === 'Judging' ? 'SSANZ' : CONFIG.trainingTab,
     supervisor: kind === 'Judging' ? '' : f.supervisor.value.trim(), extras: kind === 'Judging' ? {} : readExtras(), date: f.date.value, host: f.host.value.trim(), location: f.location.value.trim(),
-    setter: readSetter(f, kind), level: chipValue(f, 'level'), element: elementValue(f), teams: f.teams.value, passes: kind === 'Stewarding with Intent' ? '' : f.passes.value,
-    video: f.video.value.trim(), reflections: readReflections(f),
+    setter: readSetter(f, kind), level: chipValue(f, 'level'), element: elementValue(f), teams: f.teams.value,
+    ...readSourced(f, kind), video: f.video.value.trim(), reflections: readReflections(f),
   };
 }
+/* ---------- number of hides and Sourced # hides (v35) ----------
+ * The Regs: Nosework Novice and Intermediate 1 hide, Advanced 2, Excellent 1-3 (drawn), Premium 1-4 (drawn).
+ * Buried Hides Novice 1, Intermediate 2, Advanced 3, Excellent 0-5.
+ * In the entry: hides = number set; passes = teams that sourced ALL the hides (for 0 hides: correctly called clear);
+ * s1..s4 = teams that sourced some of them. Sourced 0 hides (or Fails, with no hides set) is calculated automatically. */
+const isBuried = (el) => /buried|^bh\b/i.test(String(el || '').trim());
+function hidesRule(level, element) {
+  if (!level || !element) return null;
+  if (isBuried(element)) return ({ Novice: { fixed: 1 }, Intermediate: { fixed: 2 }, Advanced: { fixed: 3 } })[level] || { opts: [0, 1, 2, 3, 4, 5], def: '' };
+  return ({ Novice: { fixed: 1 }, Intermediate: { fixed: 1 }, Advanced: { fixed: 2 }, Excellent: { opts: [1, 2, 3], def: 3 }, Premium: { opts: [1, 2, 3, 4], def: 4 } })[level]
+    || { opts: [0, 1, 2, 3, 4, 5], def: '' };
+}
+const hidesWord = (n) => (+n === 1 ? 'hide' : 'hides');
+/* Fill the Hides set box to suit the Level and Element. want = the value to show (e.g. when editing). */
+function renderHides(f, want) {
+  const sel = f.hides; const rule = hidesRule(chipValue(f, 'level'), elementValue(f));
+  const cur = want != null && want !== '' ? String(want) : sel.value;
+  const hint = $('#hidesHint');
+  if (!rule) {
+    sel.innerHTML = '<option value="">Tap a level and element first</option>'; sel.disabled = true; hint.textContent = '';
+  } else if (rule.fixed != null) {
+    sel.innerHTML = `<option value="${rule.fixed}">${rule.fixed}</option>`; sel.disabled = true;
+    hint.textContent = `Fixed for ${isBuried(elementValue(f)) ? 'Buried Hide ' : ''}${chipValue(f, 'level')}`;
+  } else {
+    sel.disabled = false;
+    sel.innerHTML = (rule.def === '' ? '<option value="">Choose</option>' : '') + rule.opts.map((n) => `<option value="${n}">${n}</option>`).join('');
+    sel.value = rule.opts.map(String).includes(cur) && (sel.dataset.touched || want != null) ? cur : String(rule.def);
+    hint.textContent = `${isBuried(elementValue(f)) ? 'Buried Hide ' : ''}${chipValue(f, 'level')}: ${rule.opts[0]} to ${rule.opts[rule.opts.length - 1]}`;
+  }
+  renderSourced(f);
+}
+/* The Results rows: Sourced N hides (green: all of them), ... Sourced 1 hide, then Sourced 0 hides (calculated automatically). */
+function renderSourced(f, vals) {
+  const box = $('#sourcedBox');
+  const keep = vals || {};
+  if (!vals) $$('[data-s]', box).forEach((i) => { keep[i.dataset.s] = i.value; });
+  const h = f.hides.value;
+  if (h === '') { box.innerHTML = '<div class="src-row"><span class="muted">Choose the hides set first.</span></div>'; updateRate(); return; }
+  const n = +h;
+  const inp = (key) => `<input type="number" inputmode="numeric" min="0" data-s="${key}" value="${esc(keep[key] == null ? '' : keep[key])}" aria-label="">`;
+  let html = '';
+  if (n === 0) {
+    html = `<div class="src-row all"><span>Correctly called clear</span>${inp('pass')}</div>` +
+      `<div class="src-row"><span>Fails<span class="hint">calculated automatically</span></span><output id="srcRest">–</output></div>`;
+  } else {
+    html = `<div class="src-row all"><span>Sourced ${n} ${hidesWord(n)}</span>${inp('pass')}</div>`;
+    for (let k = n - 1; k >= 1; k--) html += `<div class="src-row"><span>Sourced ${k} ${hidesWord(k)}</span>${inp(String(k))}</div>`;
+    html += `<div class="src-row"><span>Sourced 0 hides<span class="hint">calculated automatically</span></span><output id="srcRest">–</output></div>`;
+  }
+  box.innerHTML = html;
+  $$('.src-row', box).forEach((row) => { const i = row.querySelector('input'); if (i) i.setAttribute('aria-label', row.querySelector('span').firstChild.textContent); });
+  updateRate();
+}
+/* hides, passes (sourced all / called clear) and s1..s4 from the form. */
+function readSourced(f, kind) {
+  const rule = hidesRule(chipValue(f, 'level'), elementValue(f));
+  if (kind === 'Stewarding with Intent') return { hides: rule && rule.fixed != null ? String(rule.fixed) : '', passes: '', s1: '', s2: '', s3: '', s4: '' };
+  const h = f.hides.value;
+  const get = (k) => { const i = $(`#sourcedBox [data-s="${k}"]`); return i ? i.value.trim() : ''; };
+  const out = { hides: h, passes: get('pass') };
+  for (let k = 1; k <= 4; k++) out['s' + k] = h !== '' && k < +h ? get(String(k)) : '';
+  return out;
+}
+/* Teams left over: Sourced 0 hides, or Fails when no hides were set. */
+function sourcedRest(e) {
+  if (e.teams === '' || e.teams == null || e.passes === '' || e.passes == null) return null;
+  let used = +e.passes;
+  for (let k = 1; k <= 4; k++) used += +(e['s' + k] || 0);
+  return +e.teams - used;
+}
 function updateRate() {
-  const f = logForm(); const t = +f.teams.value, p = +f.passes.value;
+  const f = logForm(); const e = readSourced(f, chipValue(f, 'kind') || 'Judging'); e.teams = f.teams.value;
+  const rest = sourcedRest(e);
+  const out = $('#srcRest'); if (out) out.textContent = rest == null || rest < 0 ? '–' : String(rest);
   let note = '';
-  if (t > 0 && f.passes.value !== '') note = p > t ? 'Passes can\'t be more than teams.' : `Pass rate ${Math.round((p / t) * 100)}%`;
+  if (rest != null && rest < 0) note = 'The sourced numbers add up to more than the teams judged.';
+  else if (+e.teams > 0 && e.passes !== '') note = `Pass rate ${Math.round((+e.passes / +e.teams) * 100)}%`;
   $('#rateNote').textContent = note;
 }
+/* One SSANZ-tab row (array from column A) -> hides, teams, passes (the green cell), s1..s4. Layout from v35:
+ * A Date, B Host, C Location, D Who set, E Level, F Element, G No. of Hides Set, H Teams Judged,
+ * I-N Sourced 0-5 Hides, O Pass Rate, P Photo/Video Link, Q Reflections, R Average To Date. */
+const COL = { hides: 6, teams: 7, s0: 8, rate: 14, video: 15, refl: 16, avg: 17 };
+const SSANZ_HEAD = ['No. of Hides Set', 'Teams Judged', 'Sourced 0 Hides'];
+function rowVals(r) {
+  const v = (i) => (r[i] === undefined || r[i] === null ? '' : r[i]);
+  const hides = v(COL.hides); const n = hides === '' || isNaN(+hides) ? -1 : +hides;
+  const out = { hides: String(hides), teams: v(COL.teams), passes: n >= 0 && n <= 5 ? v(COL.s0 + n) : '' };
+  if (typeof out.passes === 'string' && out.passes.startsWith('=')) out.passes = '';
+  for (let k = 1; k <= 4; k++) out['s' + k] = k < n ? v(COL.s0 + k) : '';
+  out.video = /^https?:/.test(v(COL.video)) ? v(COL.video) : ''; out.reflections = v(COL.refl);
+  return out;
+}
+/* Columns G-N for an entry: hides, teams, Sourced 0 (formula, or the value for a blank search), Sourced 1-5. */
+function resultCells(e, r) {
+  const num = (v) => (v === '' || v == null ? '' : Number(v));
+  const n = e.hides === '' || e.hides == null ? -1 : +e.hides;
+  const s = ['', '', '', '', '', ''];
+  if (n >= 0) {
+    s[n] = num(e.passes);
+    for (let k = 1; k < n && k <= 4; k++) s[k] = num(e['s' + k]);
+  }
+  if (n !== 0) s[0] = `=IF(AND(ISNUMBER(G${r}),G${r}>0,ISNUMBER(H${r}),ISNUMBER(INDEX(I${r}:N${r},1,G${r}+1))),H${r}-SUM(J${r}:N${r}),"")`;
+  return [num(e.hides), num(e.teams)].concat(s);
+}
+const rateFormula = (r) => `=IF(AND(ISNUMBER(G${r}),ISNUMBER(H${r}),H${r}>0,ISNUMBER(INDEX(I${r}:N${r},1,G${r}+1))),INDEX(I${r}:N${r},1,G${r}+1)/H${r},"")`;
 
 /* ---------- record view ---------- */
 /* Did this judge set the hide(s)? New entries say "Me"; older ones may hold the judge's own name or be blank. */
@@ -825,7 +925,7 @@ function renderRecord() {
   $('#recordStatus').innerHTML = status;
 
   // Only searches where this judge set the hide(s) count towards the statistics and pass rates.
-  const all = hist.map((x) => ({ setter: x.r[3], level: x.r[4], element: x.r[5], teams: +x.r[6] || 0, passes: +x.r[7] || 0, hasPasses: x.r[7] !== '' && x.r[7] != null }));
+  const all = hist.map((x) => { const v = rowVals(x.r); return { setter: x.r[3], level: x.r[4], element: x.r[5], teams: +v.teams || 0, passes: +v.passes || 0, hasPasses: v.passes !== '' && !isNaN(+v.passes) }; });
   const mine = all.filter((x) => setByMe(x.setter, s.name));
   // Rows with no teams entered (e.g. imported records with no details) are listed but not counted.
   const sum = (list) => {
@@ -861,8 +961,8 @@ function renderRecord() {
 
   const rowHtml = (d) => `<div class="entry">
       <div class="top"><span>${d.kind && d.kind !== 'Judging' ? esc(d.kind) + ': ' : ''}${esc(d.level)} ${esc(d.element)}</span><span>${esc(d.dateText)}</span></div>
-      <div class="meta">${esc([d.host, d.location].filter(Boolean).join(' · '))}${d.teams !== '' ? ` · ${d.passes !== '' ? esc(d.passes) + '/' + esc(d.teams) + ' passed' : esc(d.teams) + ' teams'}` : ''}${d.setter ? ` · Hides: ${esc(d.setter)}` : ''}${d.supervisor ? ` · Supervising judge: ${esc(d.supervisor)}` : ''}</div>
-      ${!d.pending && (d.teams === '' || d.passes === '') ? `<div style="margin-top:6px"><span class="pill">${d.teams === '' ? 'Teams and passes missing' : 'Passes missing'}</span></div>` : ''}
+      <div class="meta">${esc([d.host, d.location].filter(Boolean).join(' · '))}${d.teams !== '' ? ` · ${d.passes !== '' ? esc(d.passes) + '/' + esc(d.teams) + (String(d.hides) === '0' ? ' called clear' : ' sourced all hides') : esc(d.teams) + ' teams'}` : ''}${d.setter ? ` · Hides: ${esc(d.setter)}` : ''}${d.supervisor ? ` · Supervising judge: ${esc(d.supervisor)}` : ''}</div>
+      ${!d.pending && (d.teams === '' || d.passes === '') ? `<div style="margin-top:6px"><span class="pill">${d.teams === '' ? 'Teams and results missing' : 'Results missing'}</span></div>` : ''}
       ${d.video ? `<div class="small"><a href="${esc(d.video)}" target="_blank" rel="noopener">Video</a></div>` : ''}
       ${d.reflections ? `<div class="refl">${esc(d.reflections)}</div>` : ''}
       ${d.pending ? `<div style="margin-top:8px"><span class="pill">${d.editRow ? 'Change waiting to sync' : 'Waiting to sync'}</span> <a class="small" href="#log/${esc(d.id)}">Edit</a></div>` : ''}
@@ -870,8 +970,7 @@ function renderRecord() {
       ${d.kind && d.kind !== 'Judging' ? `<div style="margin-top:8px"><a class="small" href="#training">See supervisor comments in My training</a></div>` : ''}
     </div>`;
   const items = pend.map((e) => ({ ...e, dateText: nzDate(e.date), pending: true }))
-    .concat(hist.filter((x) => setByMe(x.r[3], s.name) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], teams: x.r[6] ?? '', passes: x.r[7] ?? '', video: /^https?:/.test(x.r[9] || '') ? x.r[9] : '', reflections: x.r[10],
-      kind: 'Judging', supervisor: '' })));
+    .concat(hist.filter((x) => setByMe(x.r[3], s.name) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], ...rowVals(x.r), kind: 'Judging', supervisor: '' })));
   items.forEach((d, i) => { d.idx = i; });
   recordItems = items;
   $('#recordList').innerHTML = items.length ? items.map(rowHtml).join('') : `<p class="muted">No searches where you set the hides yet.</p>`;
@@ -1027,7 +1126,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const f = logForm();
   wireYouTube(f); wireSetter(f); wireTrialGuess(f);
-  f.addEventListener('change', (ev) => { if (ev.target.name === 'kind') showKind(); });
+  f.addEventListener('change', (ev) => {
+    const n = ev.target.name;
+    if (n === 'kind') showKind();
+    else if (n === 'level' || n === 'element' || n === 'elementOther') renderHides(f);
+    else if (n === 'hides') { f.hides.dataset.touched = '1'; renderSourced(f); }
+  });
   f.addEventListener('input', () => { updateRate(); saveDraft(f); });
   f.addEventListener('change', () => saveDraft(f));
   f.addEventListener('submit', (ev) => {
@@ -1043,9 +1147,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (chipValue(f, 'setterQuick') === 'Someone else' && e.setter.toLowerCase() === 'me') { toast('Add the name of who set the hide(s).'); f.setter.focus(); return; }
     if (e.teams === '' || +e.teams < 1) { toast('Add the number of teams judged.'); f.teams.focus(); return; }
-    if (e.kind === 'Judging' && e.passes === '') { toast('Add the number of passes.'); f.passes.focus(); return; }
-    if (e.kind !== 'Judging' && e.setter === 'Me' && e.passes === '') { toast('You set the hides, so add Sourced in time (S).'); f.passes.focus(); return; }
-    if (e.passes !== '' && +e.passes > +e.teams) { toast('Passes can\'t be more than teams.'); return; }
+    if (e.kind !== 'Stewarding with Intent') {
+      const passBox = $('#sourcedBox [data-s="pass"]');
+      const what = e.hides === '0' ? 'correctly called clear' : `sourced ${e.hides} ${hidesWord(e.hides)}`;
+      if (e.hides === '') { toast('Choose how many hides were set.'); f.hides.focus(); return; }
+      if (e.passes === '' && (e.kind === 'Judging' || e.setter === 'Me')) { toast(`Add the number of teams that ${what}.`); if (passBox) passBox.focus(); return; }
+      if (e.passes !== '') for (let k = 1; k < +e.hides && k <= 4; k++) if (e['s' + k] === '') e['s' + k] = '0';
+      const rest = sourcedRest(e);
+      if (rest != null && rest < 0) { toast('The sourced numbers add up to more than the teams judged.'); return; }
+    }
     const form = TRAINING_FORMS[e.kind];
     if (form) {
       if (!e.supervisor) { toast(`Add your ${form.supervisorTitle.toLowerCase()}.`); return; }

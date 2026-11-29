@@ -104,7 +104,7 @@
     <div class="chips" data-chips="level" data-options="Novice|Intermediate|Advanced|Excellent|Premium"></div>
 
     <label class="f">Element</label>
-    <div class="chips" data-chips="element" data-options="Container|Interior|Exterior|Vehicle|Buried Hide|Other"></div>
+    <div class="chips" data-chips="element" data-options="Container|Interior|Exterior|Vehicle|BH - sand|BH - water|Other"></div>
     <input type="text" name="elementOther" placeholder="Type the element" hidden style="margin-top:8px">
 
     <div id="setterBlock">
@@ -113,9 +113,15 @@
       <input type="text" id="fSetter" name="setter" style="margin-top:8px" placeholder="Their name" autocomplete="off" hidden>
     </div>
 
-    <div class="two">
-      <div><label class="f" for="fTeams" id="teamsLabel">Teams judged<span class="hint">Number of teams judged</span></label><input type="number" inputmode="numeric" min="0" id="fTeams" name="teams" required></div>
-      <div><label class="f" for="fPasses" id="passesLabel">Passes<span class="hint">Correct calls on all hides in time</span></label><input type="number" inputmode="numeric" min="0" id="fPasses" name="passes"></div>
+    <div id="hidesBlock">
+      <label class="f" for="fHides">Hides set<span class="hint" id="hidesHint"></span></label>
+      <select id="fHides" name="hides"></select>
+    </div>
+    <label class="f" for="fTeams" id="teamsLabel">Teams judged<span class="hint">Number of teams judged</span></label>
+    <input type="number" inputmode="numeric" min="0" id="fTeams" name="teams" required>
+    <div id="sourcedBlock">
+      <label class="f">Results<span class="hint" id="sourcedHint"></span></label>
+      <div class="sourced" id="sourcedBox"></div>
     </div>
     <p class="small muted" id="rateNote"></p>
 

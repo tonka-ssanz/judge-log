@@ -38,7 +38,8 @@ async function sendTrainingRecords() {
   for (const e of entries().filter((x) => TRAINING_FORMS[x.kind] && (!x.sent || x.changed))) {
     const record = Object.assign({}, e.extras || {}, {
       id: e.id, kind: e.kind, date: e.date, host: e.host, location: e.location, level: e.level, element: e.element,
-      supervisor: e.supervisor, setter: e.setter, teams: e.teams, passes: e.passes, video: e.video, reflections: e.reflections,
+      supervisor: e.supervisor, setter: e.setter, hides: e.hides ?? '', teams: e.teams, passes: e.passes, s1: e.s1 ?? '', s2: e.s2 ?? '', s3: e.s3 ?? '', s4: e.s4 ?? '',
+      video: e.video, reflections: e.reflections,
       membership: s.membership || '', recordFile: s.fileId || '',
     });
     await callApi('submit', { record });
@@ -456,7 +457,7 @@ function editTraineePart(rec) {
   list.push({
     id: rec.id, kind: rec.kind, tab: CONFIG.trainingTab, date: t.date || rec.date, host: t.host || rec.host, location: t.location || rec.venue || '',
     level: t.level || rec.level, element: t.element || rec.element, supervisor: t.supervisor || rec.supervisor, setter: t.setter || '',
-    teams: t.teams ?? '', passes: t.passes ?? '', video: t.video || '', reflections: t.reflections || '', extras,
+    hides: t.hides ?? '', teams: t.teams ?? '', passes: t.passes ?? '', s1: t.s1 ?? '', s2: t.s2 ?? '', s3: t.s3 ?? '', s4: t.s4 ?? '', video: t.video || '', reflections: t.reflections || '', extras,
     sent: Date.now(), changed: false, status: 'synced', signed: rec.status === 'Complete',
   });
   if (!saveEntries(list)) return;
@@ -484,6 +485,17 @@ function supFormHtml(rec, formDef, editing) {
       : `<div class="actions"><button class="btn block" type="submit">Complete and sign</button></div>
         <p class="small muted">Your name and Google account stand in for your signature. ${esc(rec.trainee)} gets a copy, and the trainee's record in the JDSC master sheet is updated.</p></form>`);
 }
+/* Results lines for a training record: Sourced N hides ... Sourced 0 hides (older records: Sourced in time (S)). */
+function sourcedRows(t) {
+  const kv = (k, v) => (v === '' || v == null ? '' : `<div class="kv"><span>${esc(k)}</span><div>${esc(v)}</div></div>`);
+  if (t.hides === '' || t.hides == null) return kv('Sourced in time (S)', t.passes);
+  const n = +t.hides;
+  if (n === 0) { const r = sourcedRest(t); return kv('Correctly called clear', t.passes) + kv('Fails', r == null ? '' : r); }
+  let h = kv(`Sourced ${n} ${hidesWord(n)}`, t.passes);
+  for (let k = n - 1; k >= 1; k--) h += kv(`Sourced ${k} ${hidesWord(k)}`, t['s' + k]);
+  const r = sourcedRest(t);
+  return h + kv('Sourced 0 hides', r == null || r < 0 ? '' : r);
+}
 function reviewHtml(rec, canComplete, printing, canEdit, editing) {
   canEdit = printing ? {} : (canEdit || {});
   const t = rec.traineePart || {};
@@ -495,7 +507,7 @@ function reviewHtml(rec, canComplete, printing, canEdit, editing) {
     <h3>Trainee</h3>` +
     row('Name', rec.trainee) + row('SSANZ membership no.', t.membership) + row('Date', nzDate(rec.date)) + row('Host organisation', rec.host) + row('Venue', rec.venue) +
     row('Level', rec.level) + row('Element', [t.element || rec.element, t.placement ? `(${t.placement})` : ''].join(' ').trim()) + row('Who set the hide(s)', t.setter) +
-    row('Teams judged', t.teams) + row('Sourced in time (S)', t.passes) + row('Major faults awarded', t.majorFaults) + row('Minor faults awarded', t.minorFaults) +
+    row('Hides set', t.hides) + row('Teams judged', t.teams) + sourcedRows(t) + row('Major faults awarded', t.majorFaults) + row('Minor faults awarded', t.minorFaults) +
     row('Photo taken', t.photoTaken) + row('Video taken', t.videoTaken) +
     (t.video ? `<div class="kv"><span>Photo/video</span><div><a href="${esc(t.video)}" target="_blank" rel="noopener">Open link</a></div></div>` : '') +
     row('Search area review & preparation', t.areaPrep) + row('Environmental factors', t.environment) + row('Search design', t.searchDesign) +

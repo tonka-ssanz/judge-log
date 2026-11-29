@@ -211,3 +211,13 @@ select.modlink { flex: 1; min-width: 0; min-height: 38px; font-size: 15px; borde
 .linkbtn { background: none; border: 0; padding: 4px 0; min-height: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; text-align: left; }
 .chips input:disabled + label { opacity: 0.55; cursor: default; }
 .edits { margin-top: 10px; }
+/* Results: Sourced # hides (v35) */
+.sourced { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.src-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.src-row:first-child { border-top: 0; }
+.src-row.all { background: var(--accent-soft); }
+.src-row.all > span { color: var(--accent); font-weight: 700; }
+.src-row input { width: 84px; flex: none; text-align: center; }
+.src-row output { width: 84px; flex: none; text-align: center; color: var(--muted); padding: 8px 0; }
+.src-row .hint { display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
+select:disabled { opacity: 1; color: var(--muted); }
