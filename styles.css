@@ -44,7 +44,7 @@ a { color: var(--accent); }
 
 label.f { display: block; font-weight: 700; margin: 18px 0 6px; }
 label.f .hint { display: block; font-weight: 400; font-size: 14px; color: var(--muted); }
-input[type=text], input[type=email], input[type=date], input[type=number], input[type=url], select, textarea {
+input[type=text], input[type=email], input[type=date], input[type=number], input[type=url], input[type=tel], select, textarea {
   width: 100%; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
   border-radius: 10px; padding: 12px; min-height: 48px; }
 textarea { min-height: 120px; resize: vertical; }
@@ -221,3 +221,8 @@ select.modlink { flex: 1; min-width: 0; min-height: 38px; font-size: 15px; borde
 .src-row output { width: 84px; flex: none; text-align: center; color: var(--muted); padding: 8px 0; }
 .src-row .hint { display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
 select:disabled { opacity: 1; color: var(--muted); }
+
+/* ---------- training applications (v37) ---------- */
+.entry.fresh { background: var(--accent-soft); margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+details.card > summary { cursor: pointer; }
+

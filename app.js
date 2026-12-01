@@ -129,7 +129,7 @@ function addVoice(root = document) {
 /* ---------- views ---------- */
 const TITLES = {
   home: 'SSANZ Judge Log', settings: 'My details', log: 'Log a search', record: 'My record', training: 'My training',
-  todo: 'To do', review: 'Training record', admin: 'JDSC admin',
+  todo: 'To do', review: 'Training record', admin: 'JDSC admin', apply: 'Apply for training',
 };
 function route() {
   const [view, arg] = (location.hash.replace(/^#/, '') || 'home').split('/');
@@ -149,6 +149,7 @@ function route() {
   if (name === 'log') openLogForm(arg);
   if (name === 'record') renderRecord();
   if (name === 'training') renderTraining();
+  if (name === 'apply') renderApply();
   if (name === 'todo') renderTodo();
   if (name === 'review') renderReview(arg);
   if (name === 'admin') renderAdmin(arg ? decodeURIComponent(arg) : '');
@@ -228,6 +229,7 @@ function renderHome() {
   renderHomeTodo();
   if (jdsc) {
     $('#trainingTile').hidden = true;
+    $('#applyTile').hidden = true;
     $('#homeWho').innerHTML = '';
     $('#homeStatus').innerHTML = n
       ? `<div class="status warn"><span class="grow">Your own judging entries are safe on this phone. Sign out of the JDSC account to get back to them.</span></div>` : '';

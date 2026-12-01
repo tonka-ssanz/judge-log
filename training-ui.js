@@ -247,6 +247,7 @@ async function renderTraining() {
     : `<p class="small muted">From the JDSC's records as at ${esc(TRAINING_AS_AT)}. Tap Sync now for the latest.</p>`;
   html += `<div class="actions"><a class="btn block" href="#log/new-training">Log a training search</a><button class="btn ghost block" data-sync>Sync now</button></div>`;
   html += me && me.modulesError ? `<h2>Development modules</h2><div class="status warn"><span class="grow">Your modules couldn't be loaded: ${esc(me.modulesError)}. Tap Sync now to try again.</span></div>` : modulesHtml(me && me.modules);
+  html += `<div id="myApps"></div>`;
   html += appointmentsHtml(me);
   // The trainee's own records, newest first.
   const sentIds = new Set(((me || {}).records || []).map((r) => r.id));
@@ -258,6 +259,7 @@ async function renderTraining() {
     html += `<h2>My training records</h2><div class="card">` + recs.map((r) => recordRow(r, r.local ? `#log/${encodeURIComponent(r.id)}` : `#review/${encodeURIComponent(r.id)}`)).join('') + `</div>`;
   }
   box.innerHTML = html;
+  if (window.fillMyApplications) fillMyApplications();
   // Saved before modules were added (v24): fetch fresh data once, quietly, then redraw.
   if (me && !('modules' in me) && !renderTraining.refetched && navigator.onLine && tokenReady()) {
     renderTraining.refetched = true;
@@ -311,6 +313,7 @@ async function renderTrainingTile() {
   const level = (me && me.person && me.person.level) || (j && j.l) || (data && data.level) || '';
   const v = data ? trainingView(data) : null;
   tile.hidden = isJdscAccount() || !/trainee/i.test(level);
+  const apply = $('#applyTile'); if (apply) apply.hidden = tile.hidden;
   $('#trainingTileText').textContent = v && v.need
     ? `${v.got} of ${v.need} complete${v.waiting ? `, ${v.waiting} waiting` : ''}`
     : 'Your SWI, Probationary and Mentoring progress';

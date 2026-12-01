@@ -34,6 +34,7 @@
     <a class="tile primary" href="#log" id="logTile"><b>Log a search</b><span>Judging or training. Works without signal. Sync when you're back online.</span></a>
     <a class="tile" href="#record" id="recordTile"><b>My record</b><span>Past searches and pass rates</span></a>
     <a class="tile" href="#training" id="trainingTile" hidden><b>My training</b><span id="trainingTileText">Your SWI, Probationary and Mentoring progress</span></a>
+    <a class="tile" href="#apply" id="applyTile" hidden><b>Apply for training</b><span>SWI, Probationary or Mentored appointment at a trial</span></a>
     <a class="tile" href="report.html" id="concernTile"><b>Notify SSANZ</b><span>Dog fouling or another matter at a trial</span></a>
     <a class="tile" href="reference.html" id="searchTile"><b>Search</b><span>Beyond the Sniff and the Regs. Works without signal.</span></a>
     <a class="tile" href="#admin" id="adminTile" hidden><b>JDSC admin</b><span id="adminTileText">Trainee requirements and records</span></a>
@@ -180,6 +181,11 @@
   <div id="adminBody"></div>
 </section>
 
+<!-- APPLY FOR TRAINING -->
+<section data-view="apply" hidden>
+  <div id="applyBody"></div>
+</section>
+
 <!-- MY TRAINING -->
 <section data-view="training" hidden>
   <div id="trainingBody"></div>
@@ -193,6 +199,7 @@
 <script src="trials.js"></script>
 <script src="app.js"></script>
 <script src="training-ui.js"></script>
+<script src="apply.js"></script>
 <script src="reference-sync.js"></script>
 <script>window.addEventListener('load', () => setTimeout(() => window.RefSync && RefSync.syncIfDue(6), 4000));</script>
 </body>
