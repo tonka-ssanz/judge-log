@@ -313,7 +313,7 @@ async function renderTrainingTile() {
   const level = (me && me.person && me.person.level) || (j && j.l) || (data && data.level) || '';
   const v = data ? trainingView(data) : null;
   tile.hidden = isJdscAccount() || !/trainee/i.test(level);
-  const apply = $('#applyTile'); if (apply) apply.hidden = tile.hidden;
+  if (window.updateApplyTile) updateApplyTile(tile.hidden);
   $('#trainingTileText').textContent = v && v.need
     ? `${v.got} of ${v.need} complete${v.waiting ? `, ${v.waiting} waiting` : ''}`
     : 'Your SWI, Probationary and Mentoring progress';

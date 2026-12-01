@@ -171,6 +171,17 @@ function applicationsHtml(list, highlight) {
     (closed.length ? `<details class="card"><summary class="small">Closed (${closed.length})</summary>${closed.map((a) => applicationRow(a, highlight)).join('')}</details>` : '') +
     `<p class="small muted">The JDSC updates these as they hear from organisers and supervising judges. Once confirmed, the appointment also shows under My approved appointments.</p>`;
 }
+/* Home: show the Apply tile only to trainees with something left to apply for (what the helper last said;
+ * refreshed quietly when signed in). Until we know, it's shown. */
+let applyTileChecked = 0;
+function updateApplyTile(notTrainee) {
+  const tile = $('#applyTile'); if (!tile) return;
+  const o = store.get('applyOpts', null);
+  tile.hidden = notTrainee || !!(o && o.types && !o.types.length);
+  if (notTrainee || !CONFIG.apiUrl || !navigator.onLine || !tokenReady() || Date.now() - applyTileChecked < 60000) return;
+  applyTileChecked = Date.now();
+  loadApplyOptions().then((x) => { tile.hidden = !(x.types && x.types.length); }).catch(() => {});
+}
 /* My training: the Apply button and the trainee's applications (loaded quietly when signed in). */
 async function fillMyApplications() {
   const slot = $('#myApps'); if (!slot) return;
