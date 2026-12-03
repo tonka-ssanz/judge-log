@@ -646,30 +646,50 @@ const LEVEL_ORDER = ['excellent', 'advanced', 'intermediate', 'novice'];
 const levelRank = (l) => { const t = String(levelName(l) || '').toLowerCase(); const i = LEVEL_ORDER.findIndex((x) => t.startsWith(x)); return i < 0 ? 99 : i; };
 const byLevel = (a, b) => levelRank(a.level) - levelRank(b.level) || String(a.name).localeCompare(String(b.name));
 function adminListHtml(out) {
-  const active = out.people.filter((p) => p.status === 'Active').sort(byLevel);
+  // v40: alphabetical by name, with a search box.
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'en', { sensitivity: 'base' });
+  const active = out.people.filter((p) => p.status === 'Active').sort(byName);
   const trainees = active.filter((p) => /trainee/i.test(p.level));
   let only = false; try { only = localStorage.getItem('jl.adminTraineesOnly') === '1'; } catch (e) { /* storage off */ }
-  const personRow = (p) => `<a class="entry linkrow" href="#admin/${encodeURIComponent(p.email)}"${/trainee/i.test(p.level) ? ' data-trainee' : ''}><div class="top"><span>${esc(p.name)}</span><span>${esc(levelName(p.level))}</span></div>
+  const personRow = (p) => `<a class="entry linkrow" href="#admin/${encodeURIComponent(p.email)}" data-name="${esc(String(p.name).toLowerCase())}"${/trainee/i.test(p.level) ? ' data-trainee' : ''}><div class="top"><span>${esc(p.name)}</span><span>${esc(levelName(p.level))}</span></div>
     ${p.waiting ? `<div class="meta">${p.waiting} waiting for supervisor</div>` : ''}</a>`;
   let html = `<p class="small muted">Signed in as ${esc((cachedMe() || {}).email || '')}. Changes are made in Judges and Trials (master).</p>`;
   html += `<div id="adminModules"></div>`;
   if (out.waiting.length) html += `<h2>Waiting for supervisors</h2><div class="card">${out.waiting.map((r) => recordRow(r, `#review/${encodeURIComponent(r.id)}`, r.trainee)).join('')}</div>`;
-  html += `<h2>Judges</h2><div class="chips" role="group" aria-label="Show">` +
+  html += `<h2>Judges</h2><div class="judge-search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>` +
+    `<input type="search" id="judgeSearch" placeholder="Search judges by name" aria-label="Search judges by name" autocomplete="off"></div>` +
+    `<div class="chips" role="group" aria-label="Show">` +
     `<button type="button" class="chipbtn" data-judges="all" aria-pressed="${!only}">All judges (${active.length})</button>` +
     `<button type="button" class="chipbtn" data-judges="trainees" aria-pressed="${only}">Trainees only (${trainees.length})</button></div>`;
-  html += `<div class="card${only ? ' trainees-only' : ''}" id="judgeList">${active.map(personRow).join('')}</div>`;
-  const others = out.people.filter((p) => p.status !== 'Active').sort(byLevel);
-  const otherRow = (p) => `<a class="entry linkrow" href="#admin/${encodeURIComponent(p.email)}"><div class="top"><span>${esc(p.name)}</span><span>${esc(levelName(p.level))}</span></div>
+  html += `<div class="card${only ? ' trainees-only' : ''}" id="judgeList">${active.map(personRow).join('')}<p class="muted" id="judgeNone" hidden>No judges match.</p></div>`;
+  const others = out.people.filter((p) => p.status !== 'Active').sort(byName);
+  const otherRow = (p) => `<a class="entry linkrow" href="#admin/${encodeURIComponent(p.email)}" data-name="${esc(String(p.name).toLowerCase())}"><div class="top"><span>${esc(p.name)}</span><span>${esc(levelName(p.level))}</span></div>
     <div class="meta"><span class="pill ${p.status === 'Resigned' ? 'bad' : 'warn'}">${esc(p.status)}</span></div></a>`;
-  if (others.length) html += `<details class="card others"><summary>Inactive and resigned (${others.length})</summary>${others.map(otherRow).join('')}</details>`;
-  html += `<p class="small muted">Active judges, highest level first. To change someone's level or status, edit their row in Judges and Trials (master): Level column for their level (for example "Nov Trainee" to start training); colour of their name for status (yellow = currently inactive, pink = resigned, green = approved for mentoring).</p>`;
+  if (others.length) html += `<details class="card others" id="otherJudges"><summary>Inactive and resigned (${others.length})</summary>${others.map(otherRow).join('')}</details>`;
+  html += `<p class="small muted">Active judges, in alphabetical order. To change someone's level or status, edit their row in Judges and Trials (master): Level column for their level (for example "Nov Trainee" to start training); colour of their name for status (yellow = currently inactive, pink = resigned, green = approved for mentoring).</p>`;
   return html;
+}
+/* Search box on the admin list: shows only judges whose name contains what's typed (active and inactive). */
+document.addEventListener('input', (ev) => {
+  if (!ev.target.matches || !ev.target.matches('#judgeSearch')) return;
+  filterJudges();
+});
+function filterJudges() {
+  const box = $('#judgeSearch'); if (!box) return;
+  const q = box.value.trim().toLowerCase();
+  $$('#judgeList [data-name], #otherJudges [data-name]').forEach((a) => { a.hidden = !!q && !a.dataset.name.includes(q); });
+  const list = $('#judgeList');
+  const shown = $$('#judgeList [data-name]').filter((a) => !a.hidden && !(list.classList.contains('trainees-only') && !a.hasAttribute('data-trainee')));
+  $('#judgeNone').hidden = shown.length > 0;
+  const others = $('#otherJudges');
+  if (others) { const any = $$('#otherJudges [data-name]').some((a) => !a.hidden); others.hidden = !!q && !any; if (q && any) others.open = true; }
 }
 /* All judges / Trainees only, on the admin list. */
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-judges]'); if (!b) return;
   const only = b.dataset.judges === 'trainees';
   const list = $('#judgeList'); if (list) list.classList.toggle('trainees-only', only);
+  filterJudges();
   $$('[data-judges]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   try { localStorage.setItem('jl.adminTraineesOnly', only ? '1' : '0'); } catch (e) { /* storage off */ }
 });
