@@ -32,7 +32,7 @@
   <div id="homeStatus"></div>
   <div class="tiles" id="homeTiles">
     <a class="tile primary" href="#log" id="logTile"><b>Log a search</b><span>Judging or training. Works without signal. Sync when you're back online.</span></a>
-    <a class="tile" href="#record" id="recordTile"><b>My record</b><span>Past searches and pass rates</span></a>
+    <a class="tile" href="#record" id="recordTile"><b>My record</b><span>Past searches and hides sourced</span></a>
     <a class="tile" href="#training" id="trainingTile" hidden><b>My training</b><span id="trainingTileText">Your SWI, Probationary and Mentoring progress</span></a>
     <a class="tile" href="#apply" id="applyTile" hidden><b>Apply for training</b><span>SWI, Probationary or Mentored appointment at a trial</span></a>
     <a class="tile" href="report.html" id="concernTile"><b>Notify SSANZ</b><span>Dog fouling or another matter at a trial</span></a>
@@ -157,6 +157,7 @@
   <div id="recordStatus"></div>
   <div class="stats" id="recordStats"></div>
   <div id="recordSplit"></div>
+  <div id="recordSupervising"></div>
   <div class="actions">
     <button class="btn ghost block" id="syncBtnRecord">Sync and refresh</button>
     <a class="btn ghost block" id="openSheet" target="_blank" rel="noopener" hidden>Open my Judging Record in Google Sheets</a>
@@ -199,6 +200,7 @@
 <script src="trials.js"></script>
 <script src="app.js"></script>
 <script src="training-ui.js"></script>
+<script src="supervising.js"></script>
 <script src="apply.js"></script>
 <script src="reference-sync.js"></script>
 <script>window.addEventListener('load', () => setTimeout(() => window.RefSync && RefSync.syncIfDue(6), 4000));</script>

@@ -451,7 +451,7 @@ async function syncTab(fileId, tab, list, sheetProps) {
 }
 
 async function fetchHistory(fileId, tabs) {
-  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:R').join('&');
+  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:S').join('&');   // S: Training Appointment (v39)
   const got = await api(`${fileId}/values:batchGet?${ranges}`);
   const history = {};
   got.valueRanges.forEach((vr, i) => {
@@ -866,12 +866,13 @@ function updateRate() {
   const out = $('#srcRest'); if (out) out.textContent = rest == null || rest < 0 ? '–' : String(rest);
   let note = '';
   if (rest != null && rest < 0) note = 'The sourced numbers add up to more than the teams judged.';
-  else if (+e.teams > 0 && e.passes !== '') note = `Pass rate ${Math.round((+e.passes / +e.teams) * 100)}%`;
+  else if (+e.teams > 0 && e.passes !== '') note = `${Math.round((+e.passes / +e.teams) * 100)}% sourced all hides`;
   $('#rateNote').textContent = note;
 }
 /* One SSANZ-tab row (array from column A) -> hides, teams, passes (the green cell), s1..s4. Layout from v35:
  * A Date, B Host, C Location, D Who set, E Level, F Element, G No. of Hides Set, H Teams Judged,
- * I-N Sourced 0-5 Hides, O Pass Rate, P Photo/Video Link, Q Reflections, R Average To Date. */
+ * I-N Sourced 0-5 Hides, O Pass Rate, P Photo/Video Link, Q Reflections, R Average To Date,
+ * S Training Appointment (v39: entered by the system on rows the judge supervised, e.g. "SWI – Jo Bloggs"). */
 const COL = { hides: 6, teams: 7, s0: 8, rate: 14, video: 15, refl: 16, avg: 17 };
 const SSANZ_HEAD = ['No. of Hides Set', 'Teams Judged', 'Sourced 0 Hides'];
 function rowVals(r) {
@@ -926,9 +927,11 @@ function renderRecord() {
   else status = `<p class="small muted">Tap “Sync and refresh” to load your history.</p>`;
   $('#recordStatus').innerHTML = status;
 
-  // Only searches where this judge set the hide(s) count towards the statistics and pass rates.
-  const all = hist.map((x) => { const v = rowVals(x.r); return { setter: x.r[3], level: x.r[4], element: x.r[5], teams: +v.teams || 0, passes: +v.passes || 0, hasPasses: v.passes !== '' && !isNaN(+v.passes) }; });
-  const mine = all.filter((x) => setByMe(x.setter, s.name));
+  // Searches where this judge set the hide(s), plus every SWI and Probationary they supervised (column S, v39),
+  // count towards the statistics.
+  const counts = (r) => setByMe(r[3], s.name) || !!apptOf(r);
+  const all = hist.map((x) => { const v = rowVals(x.r); return { setter: x.r[3], appt: apptOf(x.r), level: x.r[4], element: x.r[5], teams: +v.teams || 0, passes: +v.passes || 0, hasPasses: v.passes !== '' && !isNaN(+v.passes) }; });
+  const mine = all.filter((x) => setByMe(x.setter, s.name) || x.appt);
   // Rows with no teams entered (e.g. imported records with no details) are listed but not counted.
   const sum = (list) => {
     const counted = list.filter((x) => x.teams);
@@ -942,7 +945,7 @@ function renderRecord() {
   $('#recordStats').innerHTML =
     `<div class="stat"><b>${tot.n}</b><span>Searches judged</span></div>` +
     `<div class="stat"><b>${tot.teams}</b><span>Teams</span></div>` +
-    `<div class="stat"><b>${tot.rate}</b><span>Average pass rate</span></div>`;
+    `<div class="stat"><b>${tot.rate}</b><span>Sourced all hides (average)</span></div>`;
   // Split by Code (Nosework / Buried Hides) and Level.
   const LEVELS = ['Novice', 'Intermediate', 'Advanced', 'Excellent', 'Premium'];
   const lvOrder = (l) => { const i = LEVELS.indexOf(l); return i < 0 ? 99 : i; };
@@ -954,15 +957,16 @@ function renderRecord() {
   $('#recordSplit').innerHTML = codes.length ? codes.map((c) => {
     const t = sum(c.list);
     return `<div class="split"><div class="split-head"><b>${esc(c.code)}</b><span class="small muted">${t.n} search${t.n === 1 ? '' : 'es'} · ${t.teams} teams · ${t.rate}</span></div>
-      <table class="split-table"><thead><tr><th>Level</th><th>Searches</th><th>Teams</th><th>Pass rate</th></tr></thead><tbody>` +
+      <table class="split-table"><thead><tr><th>Level</th><th>Searches</th><th>Teams</th><th>Sourced all</th></tr></thead><tbody>` +
       c.levels.map((lv) => { const r = sum(c.list.filter((x) => (x.level || '–') === lv)); return `<tr><td>${esc(lv)}</td><td>${r.n}</td><td>${r.teams}</td><td>${r.rate}</td></tr>`; }).join('') +
       `</tbody></table></div>`;
   }).join('') : '';
   $('#recordNote').innerHTML = all.length
-    ? `<p class="small muted">Only searches where you set the hides are shown and counted.${others ? ` ${others} search${others === 1 ? '' : 'es'} with hides set by someone else left out.` : ''}${noTeams ? ` ${noTeams} search${noTeams === 1 ? '' : 'es'} with no teams entered not counted yet.` : ''}</p>` : '';
+    ? `<p class="small muted">Includes searches where you set the hides, plus all SWIs and Probationaries you have supervised. Calculated automatically.${others ? ` ${others} other search${others === 1 ? '' : 'es'} with hides set by someone else left out.` : ''}${noTeams ? ` ${noTeams} search${noTeams === 1 ? '' : 'es'} with no teams entered not counted yet.` : ''}</p>` : '';
 
   const rowHtml = (d) => `<div class="entry">
       <div class="top"><span>${d.kind && d.kind !== 'Judging' ? esc(d.kind) + ': ' : ''}${esc(d.level)} ${esc(d.element)}</span><span>${esc(d.dateText)}</span></div>
+      ${d.appt ? `<div class="meta">Supervised: ${esc(d.appt)}</div>` : ''}
       <div class="meta">${esc([d.host, d.location].filter(Boolean).join(' · '))}${d.teams !== '' ? ` · ${d.passes !== '' ? esc(d.passes) + '/' + esc(d.teams) + (String(d.hides) === '0' ? ' called clear' : ' sourced all hides') : esc(d.teams) + ' teams'}` : ''}${d.setter ? ` · Hides: ${esc(d.setter)}` : ''}${d.supervisor ? ` · Supervising judge: ${esc(d.supervisor)}` : ''}</div>
       ${!d.pending && (d.teams === '' || d.passes === '') ? `<div style="margin-top:6px"><span class="pill">${d.teams === '' ? 'Teams and results missing' : 'Results missing'}</span></div>` : ''}
       ${d.video ? `<div class="small"><a href="${esc(d.video)}" target="_blank" rel="noopener">Video</a></div>` : ''}
@@ -972,10 +976,11 @@ function renderRecord() {
       ${d.kind && d.kind !== 'Judging' ? `<div style="margin-top:8px"><a class="small" href="#training">See supervisor comments in My training</a></div>` : ''}
     </div>`;
   const items = pend.map((e) => ({ ...e, dateText: nzDate(e.date), pending: true }))
-    .concat(hist.filter((x) => setByMe(x.r[3], s.name) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], ...rowVals(x.r), kind: 'Judging', supervisor: '' })));
+    .concat(hist.filter((x) => counts(x.r) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], ...rowVals(x.r), kind: 'Judging', supervisor: '', appt: apptOf(x.r) })));
   items.forEach((d, i) => { d.idx = i; });
   recordItems = items;
   $('#recordList').innerHTML = items.length ? items.map(rowHtml).join('') : `<p class="muted">No searches where you set the hides yet.</p>`;
+  if (typeof renderMySupervising === 'function') renderMySupervising(hist, s.name);
   const open = $('#openSheet');
   open.hidden = !s.fileId;
   if (s.fileId) open.href = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(s.fileId)}/edit`;

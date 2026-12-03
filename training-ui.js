@@ -419,12 +419,29 @@ function showReview(box, rec, canComplete, canEdit, editing) {
     const key = 'draft.review.' + rec.id + (editing ? '.edit' : '');
     const d = editing ? (store.get(key, null) || rec.supervisorPart) : store.get(key, null);
     if (d) { $$('[data-area]', form).forEach((el, i) => { const a = (d.areas || [])[i] || {}; el.checked = !!a.ticked; }); $$('[data-note]', form).forEach((el, i) => { el.value = ((d.areas || [])[i] || {}).note || ''; }); form.comments.value = d.comments || ''; }
-    const read = () => ({ areas: $$('[data-area]', form).map((el, i) => ({ ticked: el.checked, note: $$('[data-note]', form)[i].value.trim() })), comments: form.comments.value.trim() });
+    // SWI: the search results come first (teams judged filled in from the trainee's entry).
+    if ($('[data-swi]', form)) {
+      fillSwiResults(form, (d && d.results) || { teams: (rec.traineePart || {}).teams });
+      updateSwiResults(form, rec);
+      form.addEventListener('input', () => updateSwiResults(form, rec));
+    }
+    const read = () => {
+      const part = { areas: $$('[data-area]', form).map((el, i) => ({ ticked: el.checked, note: $$('[data-note]', form)[i].value.trim() })), comments: form.comments.value.trim() };
+      const results = readSwiResults(form, rec); if (results) part.results = results;
+      return part;
+    };
     form.addEventListener('input', () => store.set(key, read()));
     form.addEventListener('change', () => store.set(key, read()));
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const part = read();
+      if (part.results) {
+        const r = part.results; const rest = sourcedRest(r);
+        const first = (k) => { const i = $(`[data-swi="${k}"]`, form); if (i) { i.focus(); i.scrollIntoView({ block: 'center' }); } };
+        if (!(+r.teams > 0)) { toast('Please enter the number of teams judged.'); first('teams'); return; }
+        if (r.passes === '') { toast(`Please enter how many teams sourced ${r.hides === 1 ? 'the hide' : 'all the hides'}.`); first('pass'); return; }
+        if (rest != null && rest < 0) { toast('The sourced numbers add up to more than the teams judged.'); first('pass'); return; }
+      }
       if (!part.comments) { toast('Please add your comments.'); return; }
       if (editing) {
         const btn = $('button[type=submit]', form); btn.disabled = true; btn.textContent = 'Saving…';
@@ -471,9 +488,44 @@ function editsHtml(rec) {
   if (!list.length) return '';
   return `<div class="edits small muted">${list.map((l) => `<div><i>${esc(l.replace(/^Edited (\d{4}-\d{2}-\d{2})/, (m, d) => 'Edited ' + nzDate(d)))}</i></div>`).join('')}</div>`;
 }
+/* v39: SWI sign-off starts with the search results, for the supervising judge's own Judging Record
+ * (not added to the trainee's SWI record). */
+function swiHides(rec) { const r = hidesRule(rec.level, rec.element); return r && r.fixed != null ? r.fixed : 1; }
+function swiResultsHtml(rec) {
+  const n = swiHides(rec);
+  const inp = (key, label) => `<div class="src-row${key === 'pass' ? ' all' : ''}"><span>${esc(label)}</span><input type="number" inputmode="numeric" min="0" data-swi="${key}" aria-label="${esc(label)}"></div>`;
+  let rows = inp('pass', `Sourced ${n} ${hidesWord(n)}`);
+  for (let k = n - 1; k >= 1; k--) rows += inp(String(k), `Sourced ${k} ${hidesWord(k)}`);
+  rows += `<div class="src-row"><span>Sourced 0 hides<span class="hint">calculated automatically</span></span><output data-swi-rest>–</output></div>`;
+  return `<div class="swi-results"><h4>Search results for your Judging Record</h4>
+    <p class="small muted">You set the hides, so this search counts in your own record and stats. It is not added to the trainee's SWI record.</p>
+    <div class="sourced"><div class="src-row"><span>Hides set<span class="hint">Fixed for ${esc(rec.level)}</span></span><output>${n}</output></div>
+    <div class="src-row"><span>Teams judged<span class="hint">Filled in from the trainee's entry. Change it if needed.</span></span><input type="number" inputmode="numeric" min="0" data-swi="teams" aria-label="Teams judged"></div></div>
+    <h4>Results</h4><div class="sourced">${rows}</div><p class="small" data-swi-note></p></div>`;
+}
+function readSwiResults(form, rec) {
+  if (!$('[data-swi]', form)) return null;
+  const get = (k) => { const i = $(`[data-swi="${k}"]`, form); return i ? i.value.trim() : ''; };
+  const out = { hides: swiHides(rec), teams: get('teams'), passes: get('pass') };
+  for (let k = 1; k <= 4; k++) out['s' + k] = k < out.hides ? get(String(k)) : '';
+  return out;
+}
+function fillSwiResults(form, r) {
+  if (!r) return;
+  const set = (k, v) => { const i = $(`[data-swi="${k}"]`, form); if (i && v != null) i.value = v; };
+  set('teams', r.teams); set('pass', r.passes); for (let k = 1; k <= 4; k++) set(String(k), r['s' + k]);
+}
+function updateSwiResults(form, rec) {
+  const r = readSwiResults(form, rec); if (!r) return;
+  const rest = sourcedRest(r);
+  const out = $('[data-swi-rest]', form); if (out) out.textContent = rest == null || rest < 0 ? '–' : String(rest);
+  const note = $('[data-swi-note]', form);
+  if (note) note.textContent = rest != null && rest < 0 ? 'The sourced numbers add up to more than the teams judged.' : (+r.teams > 0 && r.passes !== '' ? `${Math.round((+r.passes / +r.teams) * 100)}% sourced all hides` : '');
+}
 function supFormHtml(rec, formDef, editing) {
   let group = '';
   return `<form id="supForm" class="card" autocomplete="off"><h3>${esc(formDef.supervisorTitle)}${editing ? ' – change your part' : ' to complete'}</h3>` +
+    (rec.kind === 'Stewarding with Intent' ? swiResultsHtml(rec) : '') +
     (formDef.intro ? `<p class="small muted">${esc(formDef.intro)}</p>` : '') +
     formDef.areas.map(([g, title, desc], i) => {
       const head = g !== group ? `<h4>${esc(g)}</h4>` : ''; group = g;
@@ -528,6 +580,12 @@ function reviewHtml(rec, canComplete, printing, canEdit, editing) {
         const head = g !== group ? `<h4>${esc(g)}</h4>` : ''; group = g;
         return `${head}<div class="area-done"><span class="tickmark">${a.ticked ? '✓' : '–'}</span><div><b>${esc(title)}</b>${desc ? `<div class="small muted">${esc(desc)}</div>` : ''}${a.note ? `<div class="small"><b>Comment:</b> ${esc(a.note)}</div>` : ''}</div></div>`;
       }).join('');
+    }
+    if (s.results && rec.kind === 'Stewarding with Intent' && !mine) {
+      const r = s.results; const rest = sourcedRest(r);
+      html += `<h4>Search results (supervising judge's record)</h4>` + row('Hides set', r.hides) + row('Teams judged', r.teams) +
+        sourcedRows({ hides: r.hides, teams: r.teams, passes: r.passes, s1: r.s1, s2: r.s2, s3: r.s3, s4: r.s4 }) +
+        (+r.teams > 0 && r.passes !== '' && !(rest < 0) ? row('Sourced all hides', `${Math.round((+r.passes / +r.teams) * 100)}%`) : '');
     }
     html += `<h4>Comments</h4><p class="refl">${esc(s.comments || '')}</p>
       <p class="small muted">Signed in the Judge Log by ${esc(s.signedBy || '')} on ${esc(nzDate(String(s.signedAt || '').slice(0, 10)))}.</p>` +
@@ -631,7 +689,7 @@ function driveLinksHtml(out) {
 function adminPersonHtml(out) {
   const st = out.progress.stage;
   let html = `<div class="card"><b class="who-name">${esc(out.person.name)}</b><div class="who-status"><span class="who-level">${esc(levelName(out.person.level))}</span> <span class="pill ${out.person.status === 'Active' ? 'ok' : out.person.status === 'Resigned' ? 'bad' : 'warn'}">${esc(out.person.status)}</span></div></div>`;
-  if (!st) return html + `<div class="card"><p>Not currently training. To start their training, change their Level in the master sheet (for example to "Nov Trainee").</p></div>` + driveLinksHtml(out) + `<div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
+  if (!st) return html + `<div class="card"><p>Not currently training. To start their training, change their Level in the master sheet (for example to "Nov Trainee").</p></div>` + driveLinksHtml(out) + adminSupervisingHtml(out) + `<div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
   const stages = [st.firstGroup || (st.name === 'SWI' ? st.group : null), st.secondGroup || (st.name === 'second' ? st.group : null)].filter(Boolean);
   html += legendHtml();   // v36: same key as My training, including the ringed "Extra" circle
   stages.forEach((g, idx) => {
@@ -660,6 +718,7 @@ function adminPersonHtml(out) {
     <p class="small muted">Make all changes in Judges and Trials (master): "-" = not required, "Waived" = waived, a date in "Date SWI's Approved" opens the next stage, a date in "Date Promoted" when they pass. Then change their Level.</p>`;
   html += appointmentsHtml(out.person && out.appointments ? { appointments: out.appointments } : null, true);
   if (out.records.length) html += `<h2>Training records</h2><div class="card">${out.records.map((r) => recordRow(r, `#review/${encodeURIComponent(r.id)}`)).join('')}</div>`;
+  html += adminSupervisingHtml(out);   // v39: below the existing cards
   html += `<div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
   return html;
 }
