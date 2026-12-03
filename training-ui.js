@@ -713,7 +713,9 @@ function adminPersonHtml(out) {
   const st = out.progress.stage;
   let html = `<div class="card"><b class="who-name">${esc(out.person.name)}</b><div class="who-status"><span class="who-level">${esc(levelName(out.person.level))}</span> <span class="pill ${out.person.status === 'Active' ? 'ok' : out.person.status === 'Resigned' ? 'bad' : 'warn'}">${esc(out.person.status)}</span></div></div>`;
   if (!st) return html + `<div class="card"><p>Not currently training. To start their training, change their Level in the master sheet (for example to "Nov Trainee").</p></div>` + driveLinksHtml(out) + adminSupervisingHtml(out) + `<div class="actions"><a class="btn ghost block" href="#admin">Back to all judges</a></div>`;
-  const stages = [st.firstGroup || (st.name === 'SWI' ? st.group : null), st.secondGroup || (st.name === 'second' ? st.group : null)].filter(Boolean);
+  // v41: while they're at the SWI stage, only the SWI card shows; the Probationary/Mentoring card appears once the
+  // JDSC has approved the SWIs (both cards show from then on).
+  const stages = st.name === 'SWI' ? [st.group] : [st.firstGroup, st.group].filter(Boolean);
   html += legendHtml();   // v36: same key as My training, including the ringed "Extra" circle
   stages.forEach((g, idx) => {
     const grid = out.progress.grid[g]; if (!grid) return;
