@@ -1,6 +1,6 @@
 /* SSANZ Judge Log — the Supervising card (v39): SWIs, Probationaries and Mentored appointments a judge has supervised,
  * on My record (the judge's own) and on the JDSC admin page for each judge.
- *  - SWIs and Probationaries: rows in the judge's SSANZ tab with column S "Training Appointment" filled in by the system
+ *  - SWIs and Probationaries: rows in the judge's SSANZ tab with column S "Training Supervision" filled in by the system
  *    (e.g. "SWI – Jo Bloggs"). On My record they come from the phone's copy of the Judging Record.
  *  - Mentored: from the JDSC Training Records sheet (the helper sends them), as they aren't added to the mentor's record.
  * One appointment: { type, trainee, date, level, element, setBy: 'supervisor'|'trainee', hides, teams, sourced[0..5] }. */
@@ -15,7 +15,7 @@ const supData = {};    // per card: { appts, ordinary, admin }
 const APPT_COL = 18;
 const apptOf = (r) => String((r && r[APPT_COL]) || '').trim();
 
-/* Appointments from the phone's copy of the SSANZ tab (rows with a Training Appointment). */
+/* Appointments from the phone's copy of the SSANZ tab (rows with a Training Supervision). */
 function supervisedFromHistory(hist, myName) {
   return hist.filter((x) => apptOf(x.r)).map((x) => {
     const m = /^(SWI|Probationary|Mentored|Mentoring)\s*[–-]\s*(.+)$/.exec(apptOf(x.r));

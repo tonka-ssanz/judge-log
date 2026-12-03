@@ -451,7 +451,7 @@ async function syncTab(fileId, tab, list, sheetProps) {
 }
 
 async function fetchHistory(fileId, tabs) {
-  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:S').join('&');   // S: Training Appointment (v39)
+  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:S').join('&');   // S: Training Supervision (v39)
   const got = await api(`${fileId}/values:batchGet?${ranges}`);
   const history = {};
   got.valueRanges.forEach((vr, i) => {
@@ -872,7 +872,7 @@ function updateRate() {
 /* One SSANZ-tab row (array from column A) -> hides, teams, passes (the green cell), s1..s4. Layout from v35:
  * A Date, B Host, C Location, D Who set, E Level, F Element, G No. of Hides Set, H Teams Judged,
  * I-N Sourced 0-5 Hides, O Pass Rate, P Photo/Video Link, Q Reflections, R Average To Date,
- * S Training Appointment (v39: entered by the system on rows the judge supervised, e.g. "SWI – Jo Bloggs"). */
+ * S Training Supervision (v39: entered by the system on rows the judge supervised, e.g. "SWI – Jo Bloggs"). */
 const COL = { hides: 6, teams: 7, s0: 8, rate: 14, video: 15, refl: 16, avg: 17 };
 const SSANZ_HEAD = ['No. of Hides Set', 'Teams Judged', 'Sourced 0 Hides'];
 function rowVals(r) {
