@@ -126,13 +126,23 @@
     </div>
     <p class="small muted" id="rateNote"></p>
 
-    <label class="f" for="fVideo">Photo or video link<span class="hint">YouTube Short from your own channel.</span></label>
+    <label class="f" for="fVideo">Video link<span class="hint">YouTube Short from your own channel.</span></label>
     <div class="yt-row">
       <a class="btn ghost small" id="openYouTube" href="https://www.youtube.com/" target="_blank" rel="noopener">▶ Open YouTube</a>
       <button class="btn ghost small" type="button" id="pasteVideo" hidden>Paste link</button>
     </div>
     <p class="yt-note">Remember: set the video to <b>Unlisted</b>. Then tap Share → Copy link and paste it below.</p>
     <input type="url" id="fVideo" name="video" inputmode="url" placeholder="https://youtube.com/shorts/…">
+
+    <label class="f">Photos and files<span class="hint">Up to 3: hide placements, search area photos, sketches or an infographic (a picture or PDF). <b>No people in photos.</b></span></label>
+    <div class="files-list" id="filesList"></div>
+    <div class="files-add">
+      <button class="btn ghost small" type="button" id="filesTake">Take photo</button>
+      <button class="btn ghost small" type="button" id="filesPick">Choose photo or file</button>
+    </div>
+    <input type="file" id="filesTakeInput" accept="image/*" capture="environment" hidden>
+    <input type="file" id="filesPickInput" accept="image/*,application/pdf" multiple hidden>
+    <p class="small muted" id="filesNote"></p>
 
     <div id="trainingExtras" hidden></div>
     <h3 class="refl-head" id="reflLabel">Reflections</h3>
@@ -199,6 +209,7 @@
 <script src="training.js"></script>
 <script src="trials.js"></script>
 <script src="app.js"></script>
+<script src="files.js"></script>
 <script src="training-ui.js"></script>
 <script src="supervising.js"></script>
 <script src="apply.js"></script>

@@ -393,7 +393,7 @@ async function checkRecord(fileId) {
   const titles = meta.sheets.map((s) => s.properties.title);
   const tabs = CONFIG.tabs.filter((t) => titles.includes(t));
   if (!tabs.includes('SSANZ')) throw new Error('That spreadsheet has no "SSANZ" tab. Is it your Judging Record?');
-  const head = await api(`${fileId}/values/${q('SSANZ')}!A1:R1`);
+  const head = await api(`${fileId}/values/${q('SSANZ')}!A1:T1`);
   const h = (head.values && head.values[0]) || [];
   if (h[0] !== 'Date') throw new Error('That spreadsheet doesn\'t look like a Judging Record (row 1 should start "Date, Host Organisation…").');
   // v35: the SSANZ tab must have the new Hides Set / Sourced columns before the app writes to it.
@@ -405,22 +405,40 @@ async function checkRecord(fileId) {
 const textCell = (v) => { v = String(v || ''); return /^[=+\-@]/.test(v) ? "'" + v : v; };
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
+/* v43: a Judging Record with "Photos & Files" in column Q (added by the JDSC) has Reflections in R and Average To Date
+ * in S. Rows read from such a tab are turned into the older layout (Q taken out), so the rest of the app is unchanged. */
+const isWideHead = (h) => String((h || [])[16] || '').trim() === FILES_HEAD;
+const narrowRow = (r) => (r.length > 16 ? r.slice(0, 16).concat(r.slice(17)) : r);
+
 async function syncTab(fileId, tab, list, sheetProps) {
   const rowCount = sheetProps.gridProperties.rowCount;
-  const got = await api(`${fileId}/values/${q(tab)}!A1:R${rowCount}?valueRenderOption=FORMULA`);
-  const rows = got.values || [];
+  const got = await api(`${fileId}/values/${q(tab)}!A1:T${rowCount}?valueRenderOption=FORMULA`);
+  const wide = isWideHead((got.values || [])[0]);
+  const rows = (got.values || []).map((r, i) => (wide && i > 0 ? narrowRow(r) : r));
   let last = 0; // last row (1-based) with data the judge typed (not the formula columns)
   const typed = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 16];
   rows.forEach((r, i) => { if (i > 0 && typed.some((c) => r[c] !== undefined && r[c] !== '')) last = i + 1; });
+  if (wide) (got.values || []).forEach((r, i) => { if (i > 0 && r[16] !== undefined && r[16] !== '') last = Math.max(last, i + 1); });
   let next = Math.max(last + 1, 2);
 
-  const data = []; const done = [];
+  const data = []; const done = []; const cells = []; let held = 0;
   const write = (e, r, existing) => {
     data.push({ range: `'${tab}'!A${r}:N${r}`, values: [[e.date, textCell(e.host), textCell(e.location), textCell(e.setter), e.level, textCell(e.element)].concat(resultCells(e, r))] });
-    data.push({ range: `'${tab}'!O${r}:Q${r}`, values: [[rateFormula(r), textCell(e.video), textCell(e.reflections)]] });
-    if (existing && !existing[COL.avg]) data.push({ range: `'${tab}'!R${r}`, values: [[r === 2 ? '=O2' : `=AVERAGE($O$2:O${r})`]] });
+    if (wide) {
+      data.push({ range: `'${tab}'!O${r}:P${r}`, values: [[rateFormula(r), textCell(e.video)]] });
+      data.push({ range: `'${tab}'!R${r}`, values: [[textCell(e.reflections)]] });
+      if (existing && !existing[COL.avg]) data.push({ range: `'${tab}'!S${r}`, values: [[r === 2 ? '=O2' : `=AVERAGE($O$2:O${r})`]] });
+      // New search: its photos and files. A search already in the sheet: only if they were changed on the form.
+      if (e.editRow ? e.filesTouched : uploadedFiles(e.files).length) cells.push(fileCellRequest(sheetProps.sheetId, r, 16, e.files));
+    } else {
+      data.push({ range: `'${tab}'!O${r}:Q${r}`, values: [[rateFormula(r), textCell(e.video), textCell(e.reflections)]] });
+      if (existing && !existing[COL.avg]) data.push({ range: `'${tab}'!R${r}`, values: [[r === 2 ? '=O2' : `=AVERAGE($O$2:O${r})`]] });
+    }
   };
+  // Photos for a Judging Record that hasn't had the Photos & Files column added yet: keep the search on the phone.
+  const noColumn = (e) => !wide && uploadedFiles(e.files).length && (!e.editRow || e.filesTouched);
   for (const e of list.filter((x) => x.editRow)) {
+    if (noColumn(e)) { held++; continue; }
     // A change to a search already in the sheet: find its row again (rows may have moved) and overwrite it.
     const o = e.editOrig || {};
     const fits = (r) => r && same(r[1], o.host) && same(r[4], o.level) && same(r[5], o.element);
@@ -431,6 +449,7 @@ async function syncTab(fileId, tab, list, sheetProps) {
     done.push([e, r]);
   }
   for (const e of list.filter((x) => !x.editRow)) {
+    if (noColumn(e)) { held++; continue; }
     // Already written on an earlier sync whose reply was lost? Don't add it twice.
     const dup = rows.findIndex((r, i) => {
       if (i === 0 || !same(r[1], e.host) || !same(r[4], e.level) || !same(r[5], e.element)) return false;
@@ -447,16 +466,21 @@ async function syncTab(fileId, tab, list, sheetProps) {
     await api(`${fileId}:batchUpdate`, { method: 'POST', body: { requests: [{ appendDimension: { sheetId: sheetProps.sheetId, dimension: 'ROWS', length: needRows + 20 } }] } });
   }
   if (data.length) await api(`${fileId}/values:batchUpdate`, { method: 'POST', body: { valueInputOption: 'USER_ENTERED', data } });
+  if (cells.length) await api(`${fileId}:batchUpdate`, { method: 'POST', body: { requests: cells } });
+  done.held = held;
   return done;
 }
 
 async function fetchHistory(fileId, tabs) {
-  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A2:S').join('&');   // S: Training Supervision (v39)
+  const ranges = tabs.map((t) => 'ranges=' + q(t) + '!A1:T').join('&');   // S/T: Training Supervision (v39; T from v43)
   const got = await api(`${fileId}/values:batchGet?${ranges}`);
   const history = {};
-  got.valueRanges.forEach((vr, i) => {
-    history[tabs[i]] = (vr.values || []).map((r, j) => ({ row: j + 2, r })).filter((x) => x.r[0]);
-  });
+  for (let i = 0; i < got.valueRanges.length; i++) {
+    const all = got.valueRanges[i].values || [];
+    const wide = isWideHead(all[0]);
+    const links = wide ? await fetchFileLinks(fileId, tabs[i]).catch(() => ({})) : {};
+    history[tabs[i]] = all.slice(1).map((r, j) => ({ row: j + 2, r: wide ? narrowRow(r) : r, files: links[j + 2] || [] })).filter((x) => x.r[0]);
+  }
   store.set('history', history); saveSettings({ historyAt: Date.now() });
   return history;
 }
@@ -472,15 +496,18 @@ function syncNow() {
     syncing = true; setSyncButtons('Syncing…');
     const notes = [];
     try {
+      // Photos and files first: a record waits on the phone until all of its own have uploaded.
+      const up = await uploadPendingFiles();
+      if (up.problem) notes.push(up.problem);
       if (CONFIG.apiUrl) {
-        const sent = await sendTrainingRecords();
+        const sent = await sendTrainingRecords(up.waiting);
         if (sent) notes.push(`${sent} training record${sent > 1 ? 's' : ''} sent to your supervisor`);
       }
       if (s.fileId) {
         const meta = await api(`${s.fileId}?fields=sheets.properties(sheetId,title,gridProperties)`);
         const props = {}; meta.sheets.forEach((sh) => { props[sh.properties.title] = sh.properties; });
         const tabs = CONFIG.tabs.filter((t) => props[t]);
-        const pending = entries().filter((e) => e.status !== 'synced' && !TRAINING_FORMS[e.kind]);
+        const pending = entries().filter((e) => e.status !== 'synced' && !TRAINING_FORMS[e.kind] && !up.waiting.has(e.id));
         let written = 0;
         for (const tab of new Set(pending.map((e) => e.tab))) {
           if (!props[tab]) { toast(`Your Judging Record has no "${tab}" tab — those entries are still on this phone.`, 6000); continue; }
@@ -488,6 +515,7 @@ function syncNow() {
           const list = entries();
           done.forEach(([e, row]) => { const x = list.find((y) => y.id === e.id); if (x) { x.status = 'synced'; x.row = row; } });
           saveEntries(list); written += done.length;
+          if (done.held) notes.push(`${done.held} search${done.held === 1 ? ' has' : 'es have'} photos, but your Judging Record doesn't have its Photos & Files column yet – ${done.held === 1 ? 'it is' : 'they are'} safe on this phone. Tap Sync again once the JDSC has added the column`);
         }
         await fetchHistory(s.fileId, tabs);
         saveSettings({ lastSync: Date.now(), tabs });
@@ -498,6 +526,7 @@ function syncNow() {
       // Keep the phone tidy: forget entries once they're in the sheet (and, for training, sent to the supervisor).
       saveEntries(entries().filter((e) => e.status !== 'synced' || (TRAINING_FORMS[e.kind] && CONFIG.apiUrl && !e.sent)));
       if (CONFIG.apiUrl) await refreshMe();
+      cleanupFiles();
       toast(notes.length ? notes.join('. ') + '.' : 'Everything is up to date.', 5000);
     } catch (e) {
       toast(e.message, 6000);
@@ -537,7 +566,7 @@ function openLogForm(id) {
   if (rowMatch && !histRow) { toast('That search could not be found. Tap Sync and refresh, then try again.'); location.hash = 'record'; return; }
   if (histRow) {
     const r = histRow.r;
-    v = Object.assign({ kind: 'Judging', tab: 'SSANZ', date: isoDate(r[0]), host: r[1] || '', location: r[2] || '', setter: r[3] || '', level: r[4] || '', element: r[5] || '' }, rowVals(r));
+    v = Object.assign({ kind: 'Judging', tab: 'SSANZ', date: isoDate(r[0]), host: r[1] || '', location: r[2] || '', setter: r[3] || '', level: r[4] || '', element: r[5] || '' }, rowVals(r), { files: histRow.files || [] });
   }
   if (apptMatch) {
     // Pre-fill from an approved appointment in the JDSC's trial list.
@@ -575,6 +604,7 @@ function openLogForm(id) {
   f.date.value = v.date || today();
   ['host', 'location', 'setter', 'teams', 'video'].forEach((k) => { f[k].value = v[k] == null ? '' : v[k]; });
   fillReflections(f, v.reflections);
+  setFormFiles(v.files, !!v.filesTouched);
   // Who set the hide(s): the tiles are drawn by renderSetter() (from showKind) to suit the search type.
   const choice = v.setter ? setterChoiceFrom(v.kind || 'Judging', v.setter, v.supervisor) : '';
   f.dataset.setterChoice = choice; f.dataset.setterTouched = e && choice ? '1' : '';
@@ -787,7 +817,7 @@ function readLogForm() {
     id: f.entryId.value || uid(), kind, tab: kind === 'Judging' ? 'SSANZ' : CONFIG.trainingTab,
     supervisor: kind === 'Judging' ? '' : f.supervisor.value.trim(), extras: kind === 'Judging' ? {} : readExtras(), date: f.date.value, host: f.host.value.trim(), location: f.location.value.trim(),
     setter: readSetter(f, kind), level: chipValue(f, 'level'), element: elementValue(f), teams: f.teams.value,
-    ...readSourced(f, kind), video: f.video.value.trim(), reflections: readReflections(f),
+    ...readSourced(f, kind), video: f.video.value.trim(), files: readFormFiles(), filesTouched: formFilesTouched, reflections: readReflections(f),
   };
 }
 /* ---------- number of hides and Sourced # hides (v35) ----------
@@ -871,7 +901,8 @@ function updateRate() {
 }
 /* One SSANZ-tab row (array from column A) -> hides, teams, passes (the green cell), s1..s4. Layout from v35:
  * A Date, B Host, C Location, D Who set, E Level, F Element, G No. of Hides Set, H Teams Judged,
- * I-N Sourced 0-5 Hides, O Pass Rate, P Photo/Video Link, Q Reflections, R Average To Date,
+ * I-N Sourced 0-5 Hides, O % Sourced All Hides, P Video Link, Q Reflections, R Average To Date (v43: Photos & Files in Q
+ * moves these one to the right; rows are read back without it, see narrowRow),
  * S Training Supervision (v39: entered by the system on rows the judge supervised, e.g. "SWI – Jo Bloggs"). */
 const COL = { hides: 6, teams: 7, s0: 8, rate: 14, video: 15, refl: 16, avg: 17 };
 const SSANZ_HEAD = ['No. of Hides Set', 'Teams Judged', 'Sourced 0 Hides'];
@@ -970,13 +1001,14 @@ function renderRecord() {
       <div class="meta">${esc([d.host, d.location].filter(Boolean).join(' · '))}${d.teams !== '' ? ` · ${d.passes !== '' ? esc(d.passes) + '/' + esc(d.teams) + (String(d.hides) === '0' ? ' called clear' : ' sourced all hides') : esc(d.teams) + ' teams'}` : ''}${d.setter ? ` · Hides: ${esc(d.setter)}` : ''}${d.supervisor ? ` · Supervising judge: ${esc(d.supervisor)}` : ''}</div>
       ${!d.pending && (d.teams === '' || d.passes === '') ? `<div style="margin-top:6px"><span class="pill">${d.teams === '' ? 'Teams and results missing' : 'Results missing'}</span></div>` : ''}
       ${d.video ? `<div class="small"><a href="${esc(d.video)}" target="_blank" rel="noopener">Video</a></div>` : ''}
+      ${filesLinksHtml(d.files)}
       ${d.reflections ? `<div class="refl">${esc(d.reflections)}</div>` : ''}
       ${d.pending ? `<div style="margin-top:8px"><span class="pill">${d.editRow ? 'Change waiting to sync' : 'Waiting to sync'}</span> <a class="small" href="#log/${esc(d.id)}">Edit</a></div>` : ''}
       ${!d.pending && d.row ? `<div style="margin-top:8px"><a class="small" href="#log/row-${d.row}">Edit</a></div>` : ''}
       ${d.kind && d.kind !== 'Judging' ? `<div style="margin-top:8px"><a class="small" href="#training">See supervisor comments in My training</a></div>` : ''}
     </div>`;
   const items = pend.map((e) => ({ ...e, dateText: nzDate(e.date), pending: true }))
-    .concat(hist.filter((x) => counts(x.r) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], ...rowVals(x.r), kind: 'Judging', supervisor: '', appt: apptOf(x.r) })));
+    .concat(hist.filter((x) => counts(x.r) && !pend.some((e) => e.editRow === x.row)).slice().reverse().map((x) => ({ row: x.row, date: isoDate(x.r[0]), dateText: x.r[0], host: x.r[1], location: x.r[2], setter: x.r[3], level: x.r[4], element: x.r[5], ...rowVals(x.r), files: x.files || [], kind: 'Judging', supervisor: '', appt: apptOf(x.r) })));
   items.forEach((d, i) => { d.idx = i; });
   recordItems = items;
   $('#recordList').innerHTML = items.length ? items.map(rowHtml).join('') : `<p class="muted">No searches where you set the hides yet.</p>`;
@@ -1132,7 +1164,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#syncBtnRecord').addEventListener('click', syncNow);
 
   const f = logForm();
-  wireYouTube(f); wireSetter(f); wireTrialGuess(f);
+  wireYouTube(f); wireSetter(f); wireTrialGuess(f); wireFiles(f);
+  setTimeout(cleanupFiles, 5000);
   f.addEventListener('change', (ev) => {
     const n = ev.target.name;
     if (n === 'kind') showKind();
