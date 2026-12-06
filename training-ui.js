@@ -230,7 +230,7 @@ async function renderTraining() {
     box.innerHTML = `<div class="card"><p>Training progress is shown for judges who are currently training for a level. The JDSC records show you as <b>${esc(levelName(data.level))}</b>.</p></div>`;
     return;
   }
-  let html = '';
+  let html = draftsHtml('Not sent yet. Your supervisor can\'t see these until you finish and save them.');
   if (v.need) html += `<div class="card"><b class="big">${v.got} of ${v.need}</b> ${v.stage && v.stage.name === 'SWI' ? 'SWIs' : 'training searches'} signed off for your current stage` +
     (v.waiting ? `<p class="small" style="margin:6px 0 0">${v.waiting} more waiting for a supervisor's comments.</p>` : '') + `</div>`;
   const st = v.stage;
@@ -242,9 +242,14 @@ async function renderTraining() {
     : (st && st.swiApproved ? `<p class="small signoff ok" style="margin:0 0 6px">SWIs approved by the JDSC: ${esc(st.swiApproved)}</p>` : '') +
       (st && st.kinds.length === 2 ? `<p class="small muted" style="margin:0 0 6px">The JDSC has approved you for Probationary Judging or Mentoring. Choose which when you log each one.</p>` : '');
   html += legendHtml() + gridHtml(v, { stageNote: note });
-  html += data.live
-    ? `<p class="small muted">From the JDSC's records, updated ${new Date(data.at).toLocaleString('en-NZ', { dateStyle: 'medium', timeStyle: 'short' })}. A dot fills in once your supervisor has added their comments.</p>`
-    : `<p class="small muted">From the JDSC's records as at ${esc(TRAINING_AS_AT)}. Tap Sync now for the latest.</p>`;
+  // v44: say plainly when the copy on this phone is old (e.g. the Google sign-in ran out overnight).
+  const when = data.live ? new Date(data.at).toLocaleString('en-NZ', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const stale = !data.live || Date.now() - (data.at || 0) > 30 * 60 * 1000;
+  html += !data.live
+    ? `<div class="status warn"><span class="grow">From the JDSC's records as at ${esc(TRAINING_AS_AT)}. Tap Sync now for the latest.</span><button class="btn small" data-sync>Sync now</button></div>`
+    : stale
+      ? `<div class="status warn"><span class="grow">Last updated ${esc(when)}. Tap Sync now for the latest.</span><button class="btn small" data-sync>Sync now</button></div>`
+      : `<p class="small muted">From the JDSC's records, updated ${esc(when)}. A dot fills in once your supervisor has added their comments.</p>`;
   html += `<div class="actions"><a class="btn block" href="#log/new-training">Log a training search</a><button class="btn ghost block" data-sync>Sync now</button></div>`;
   html += me && me.modulesError ? `<h2>Development modules</h2><div class="status warn"><span class="grow">Your modules couldn't be loaded: ${esc(me.modulesError)}. Tap Sync now to try again.</span></div>` : modulesHtml(me && me.modules);
   html += `<div id="myApps"></div>`;
@@ -260,6 +265,12 @@ async function renderTraining() {
   }
   box.innerHTML = html;
   if (window.fillMyApplications) fillMyApplications();
+  // v44: still signed in and the copy is over a minute old: fetch the latest quietly, then redraw.
+  if (me && data.live && Date.now() - (me.at || 0) > 60000 && !renderTraining.busy && navigator.onLine && tokenReady()) {
+    renderTraining.busy = true;
+    refreshMe().then(() => { if (!$('[data-view=training]').hidden) renderTraining(); }).catch(() => {}).finally(() => { renderTraining.busy = false; });
+    return;
+  }
   // Saved before modules were added (v24): fetch fresh data once, quietly, then redraw.
   if (me && !('modules' in me) && !renderTraining.refetched && navigator.onLine && tokenReady()) {
     renderTraining.refetched = true;

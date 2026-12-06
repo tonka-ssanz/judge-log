@@ -47,6 +47,7 @@ async function cleanupFiles() {
     const add = (list) => (list || []).forEach((f) => { if (f && f.key) used.add(f.key); });
     entries().forEach((e) => add(e.files));
     add((store.get('draft.log', null) || {}).files);
+    (store.get('drafts', []) || []).forEach((d) => add(d.files));
     add(formFiles);
     const keys = await blobKeys();
     await Promise.all((keys || []).filter((k) => !used.has(k)).map(blobDel));

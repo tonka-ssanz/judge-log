@@ -129,7 +129,7 @@ function addVoice(root = document) {
 /* ---------- views ---------- */
 const TITLES = {
   home: 'SSANZ Judge Log', settings: 'My details', log: 'Log a search', record: 'My record', training: 'My training',
-  todo: 'To do', review: 'Training record', admin: 'JDSC admin', apply: 'Apply for training',
+  todo: 'To do', review: 'Training record', admin: 'JDSC admin', apply: 'Apply for training', drafts: 'Drafts',
 };
 function route() {
   const [view, arg] = (location.hash.replace(/^#/, '') || 'home').split('/');
@@ -150,6 +150,7 @@ function route() {
   if (name === 'record') renderRecord();
   if (name === 'training') renderTraining();
   if (name === 'apply') renderApply();
+  if (name === 'drafts') renderDrafts();
   if (name === 'todo') renderTodo();
   if (name === 'review') renderReview(arg);
   if (name === 'admin') renderAdmin(arg ? decodeURIComponent(arg) : '');
@@ -237,6 +238,8 @@ function renderHome() {
   }
   renderWho(); renderTrainingTile();
   let html = '';
+  const nd = drafts().length;
+  if (nd) html += `<a class="status warn" href="#drafts"><span class="grow"><b>Drafts (${nd}):</b> ${nd === 1 ? 'a search you started but haven\'t finished' : 'searches you started but haven\'t finished'}.</span><span class="btn small">Open</span></a>`;
   if (!s.name) html += `<div class="status warn"><span class="grow">Welcome! Start by adding your name and choosing your Judging Record.</span><a class="btn small" href="#settings">Set up</a></div>`;
   else if (!s.fileId) html += `<div class="status warn"><span class="grow">Choose your Judging Record so entries can be saved to it.</span><a class="btn small" href="#settings">Choose</a></div>`;
   if (n) html += `<div class="status warn"><span class="grow"><b>${n}</b> ${n === 1 ? 'entry is' : 'entries are'} saved on this phone and waiting to sync.</span></div>`;
@@ -558,8 +561,11 @@ function openLogForm(id) {
   const newTraining = id === 'new-training';
   const apptMatch = /^appt-(\d+)$/.exec(id || '');
   const rowMatch = /^row-(\d+)$/.exec(id || '');
-  const e = id && !newTraining && !apptMatch && !rowMatch ? entries().find((x) => x.id === id) : null;
-  const draft = !e && !apptMatch && !rowMatch && store.get('draft.log', null);
+  const draftMatch = /^draft-(.+)$/.exec(id || '');
+  const saved = draftMatch ? drafts().find((d) => d.draftId === decodeURIComponent(draftMatch[1])) : null;
+  if (draftMatch && !saved) { toast('That draft could not be found on this phone.'); location.hash = 'drafts'; return; }
+  const e = id && !newTraining && !apptMatch && !rowMatch && !draftMatch ? entries().find((x) => x.id === id) : null;
+  const draft = saved || (!e && !apptMatch && !rowMatch && store.get('draft.log', null));
   let v = e || draft || {};
   // Editing a search already in the Judging Record (My record > Edit).
   const histRow = rowMatch ? ((store.get('history', {}).SSANZ || []).find((x) => x.row === +rowMatch[1]) || null) : null;
@@ -587,6 +593,10 @@ function openLogForm(id) {
   });
   f.reset();
   f.entryId.value = e ? e.id : histRow ? uid() : '';
+  f.dataset.draftId = saved ? saved.draftId : '';
+  $('#draftBanner').innerHTML = saved ? `<div class="status warn small"><span class="pill">Draft</span><span class="grow">Saved ${esc(savedWhen(saved.savedAt))}. Carry on where you left off.</span></div>` : '';
+  $('#logDraft').hidden = $('#draftHint').hidden = !!(e || histRow);
+  $('#deleteDraft').hidden = !saved;
   f.dataset.editRow = histRow ? String(histRow.row) : (e && e.editRow ? String(e.editRow) : '');
   f.dataset.editOrig = histRow ? JSON.stringify({ host: histRow.r[1] || '', level: histRow.r[4] || '', element: histRow.r[5] || '' }) : (e && e.editOrig ? JSON.stringify(e.editOrig) : '');
   // A training record that has been signed off keeps its type, level, element and supervising judge.
@@ -957,6 +967,7 @@ function renderRecord() {
   else if (s.historyAt) status = `<p class="small muted">Copy from your Judging Record, last refreshed ${new Date(s.historyAt).toLocaleString('en-NZ', { dateStyle: 'medium', timeStyle: 'short' })}.</p>`;
   else status = `<p class="small muted">Tap “Sync and refresh” to load your history.</p>`;
   $('#recordStatus').innerHTML = status;
+  $('#recordDrafts').innerHTML = draftsHtml('Not in your Judging Record yet. Finish and save them, then Sync.');
 
   // Searches where this judge set the hide(s), plus every SWI and Probationary they supervised (column S, v39),
   // count towards the statistics.
@@ -1027,7 +1038,11 @@ function mailto(to, cc, subject, body) {
 /* ---------- drafts (so nothing is lost if the phone closes the app) ---------- */
 function draftKey(f) { return 'draft.' + f.getAttribute('id').replace('Form', ''); }
 function saveDraft(f) {
-  if (f.getAttribute('id') === 'logForm') { if (!f.entryId.value) store.set('draft.log', readLogForm()); return; }
+  if (f.getAttribute('id') === 'logForm') {
+    if (f.dataset.draftId) { putDraft(Object.assign(readLogForm(), { draftId: f.dataset.draftId })); return; }   // a reopened draft keeps saving itself
+    if (!f.entryId.value) store.set('draft.log', readLogForm());
+    return;
+  }
   const d = {};
   Array.from(f.elements).forEach((el) => {
     if (!el.name) return;
@@ -1054,6 +1069,58 @@ function clearForm(f) {
   const other = f.querySelector('[name=elementOther]'); if (other) other.hidden = true;
   $$('[data-chips][data-default]', f).forEach((box) => setChip(f, box.dataset.chips, box.dataset.default));
   if (f.date) f.date.value = today();
+}
+
+/* ---------- saved drafts (v44) ----------
+ * "Save as draft" keeps a part-filled search on this phone only. Drafts are never sent at Sync, never counted
+ * in My record, and the supervisor can't see them. Open one (Continue) to finish it, then Save as usual. */
+const drafts = () => store.get('drafts', []);
+function putDraft(d) {
+  d.savedAt = Date.now();
+  const list = drafts(); const i = list.findIndex((x) => x.draftId === d.draftId);
+  if (i >= 0) list[i] = d; else list.push(d);
+  return store.set('drafts', list);
+}
+function removeDraft(id) { store.set('drafts', drafts().filter((x) => x.draftId !== id)); }
+const savedWhen = (t) => new Date(t || Date.now()).toLocaleString('en-NZ', { dateStyle: 'medium', timeStyle: 'short' });
+/* What still needs filling in before the draft can be saved. */
+function draftMissing(d) {
+  const out = []; const training = !!TRAINING_FORMS[d.kind];
+  if (!d.level) out.push('level');
+  if (!d.element) out.push('element');
+  if (!d.host) out.push('host organisation');
+  if (training && !d.supervisor) out.push(TRAINING_FORMS[d.kind].supervisorTitle.toLowerCase());
+  if (!d.setter && d.kind !== 'Stewarding with Intent') out.push('who set the hide(s)');
+  if (d.teams === '' || d.teams == null) out.push('teams judged');
+  if (d.kind !== 'Stewarding with Intent') {
+    if (d.hides === '' || d.hides == null) out.push('hides set');
+    if ((d.passes === '' || d.passes == null) && (d.kind === 'Judging' || d.setter === 'Me')) out.push('sourced');
+  }
+  if (training && !String(d.reflections || '').trim()) out.push('reflections');
+  return out;
+}
+function draftTitle(d) {
+  const short = { 'Stewarding with Intent': 'SWI', 'Probationary Judging': 'Probationary', Mentoring: 'Mentoring' };
+  const what = [d.level, d.element].filter(Boolean).join(' ') || 'level and element not chosen yet';
+  return `${short[d.kind] || 'Judging'}: ${what}`;
+}
+/* The drafts list. full = the Drafts page (with the date saved); otherwise a short list for My training / My record. */
+function draftsHtml(note, full) {
+  const list = drafts().slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  if (!list.length) return '';
+  const row = (d) => {
+    const miss = draftMissing(d);
+    return `<div class="entry draft-row"><div class="top"><span>${esc(draftTitle(d))}</span><span>${esc(d.date ? nzDate(d.date) : '')}</span></div>
+      <div class="meta">${esc([d.host, TRAINING_FORMS[d.kind] ? d.supervisor : d.location].filter(Boolean).join(' · ') || 'No trial filled in yet')}</div>
+      ${full && miss.length ? `<div class="todo-list">Still to add: ${esc(miss.join(', '))}</div>` : ''}
+      <div class="row-actions"><span class="pill warn">Draft</span><span class="grow small muted">${full ? 'Saved ' + esc(savedWhen(d.savedAt)) : ''}</span>
+      <a class="btn small" href="#log/draft-${encodeURIComponent(d.draftId)}">Continue</a></div></div>`;
+  };
+  return `<h2>Drafts</h2>${note ? `<p class="small muted">${note}</p>` : ''}<div class="card">${list.map(row).join('')}</div>`;
+}
+function renderDrafts() {
+  $('#draftsBody').innerHTML = draftsHtml('Not sent yet. Only on this phone. Your supervisor can\'t see these, and they aren\'t in your Judging Record until you finish and save them.', true)
+    || `<div class="card"><p>No drafts on this phone.</p><p class="small muted">On Log a search, tap <b>Save as draft</b> to keep a search you haven't finished and come back to it later.</p></div>`;
 }
 
 /* ---------- YouTube link helpers ----------
@@ -1211,6 +1278,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (i >= 0) list[i] = e; else list.push(e);
     if (!saveEntries(list)) return;
     localStorage.removeItem('jl.draft.log');
+    if (f.dataset.draftId) { removeDraft(f.dataset.draftId); f.dataset.draftId = ''; }
     const lt = settings().lastTrial;
     if (e.host && (!lt || e.date >= lt.date)) saveSettings({ lastTrial: { date: e.date, host: e.host, location: e.location } });
     if (e.kind === 'Judging') saveSettings({ lastTab: e.tab });
@@ -1219,6 +1287,19 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (e.editRow) toast(navigator.onLine ? 'Saved. Tap Sync now to update your Judging Record.' : 'Saved on this phone. Sync when you have signal to update your Judging Record.', 5000);
     else toast(navigator.onLine && settings().fileId ? 'Saved. Tap Sync now to add it to your Judging Record.' : 'Saved on this phone. Sync when you have signal.');
     location.hash = form ? 'training' : 'home';
+  });
+  $('#logDraft').addEventListener('click', () => {
+    const d = Object.assign(readLogForm(), { draftId: f.dataset.draftId || uid() });
+    if (!putDraft(d)) return;
+    localStorage.removeItem('jl.draft.log');
+    f.dataset.draftId = '';
+    toast('Saved as a draft on this phone. Open it from Drafts to finish it. Nothing is sent until then.', 5000);
+    location.hash = 'home';
+  });
+  $('#deleteDraft').addEventListener('click', () => {
+    const id = f.dataset.draftId; if (!id || !confirm('Delete this draft? What you typed will be lost.')) return;
+    f.dataset.draftId = ''; removeDraft(id); localStorage.removeItem('jl.draft.log');
+    toast('Draft deleted.'); location.hash = drafts().length ? 'drafts' : 'home';
   });
   $('#deleteEntry').addEventListener('click', () => {
     const id = f.entryId.value; if (!id || !confirm('Delete this entry from this phone?')) return;

@@ -76,6 +76,7 @@
 
 <!-- LOG ENTRY -->
 <section data-view="log" hidden>
+  <div id="draftBanner"></div>
   <form id="logForm" autocomplete="off">
     <input type="hidden" name="entryId">
     <p class="status warn small" id="editNote" hidden></p>
@@ -157,13 +158,17 @@
 
     <div class="actions">
       <button class="btn block" type="submit" id="logSave">Save</button>
+      <button class="btn ghost block" type="button" id="logDraft" hidden>Save as draft</button>
+      <p class="small muted" id="draftHint" hidden><b>Save</b> checks everything is filled in, then it's sent at the next Sync. <b>Save as draft</b> keeps what you've typed on this phone only. Nothing is sent until you open it again and tap Save.</p>
       <button class="btn ghost block" type="button" id="deleteEntry" hidden>Delete this entry</button>
+      <button class="btn ghost block danger" type="button" id="deleteDraft" hidden>Delete draft</button>
     </div>
   </form>
 </section>
 
 <!-- RECORD -->
 <section data-view="record" hidden>
+  <div id="recordDrafts"></div>
   <div id="recordStatus"></div>
   <div class="stats" id="recordStats"></div>
   <div id="recordSplit"></div>
@@ -174,6 +179,11 @@
   </div>
   <div id="recordNote"></div>
   <div class="card" id="recordList"></div>
+</section>
+
+<!-- DRAFTS (v44) -->
+<section data-view="drafts" hidden>
+  <div id="draftsBody"></div>
 </section>
 
 <!-- TO DO (supervising judge) -->
